@@ -11,6 +11,10 @@ describe("sandboxFds", () => {
   it("passes fd 9 for the --env-file= form", () => {
     expect(sandboxFds(["--env-file=/dev/fd/9", "run"])).toEqual([9]);
   });
+  it("ignores a bare /dev/fd/9 not preceded by --env-file", () => {
+    expect(sandboxFds(["/dev/fd/9"])).toEqual([]);
+    expect(sandboxFds(["--print", "/dev/fd/9"])).toEqual([]);
+  });
   it("does not match /dev/fd/90", () => {
     expect(sandboxFds(["--env-file", "/dev/fd/90"])).toEqual([]);
   });
