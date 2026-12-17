@@ -1,6 +1,6 @@
 // Install smoke: the pinned aoe core accepts a `--dev` install of this checkout.
 //
-// Ran green on macOS arm64 against aoe 1.26.0. The binary must be named `aoe`:
+// The binary must be named `aoe`:
 // the daemon identity check rejects the release asset name (see
 // agent-of-empires/agent-of-empires#6113), so ensureAoe() renames it. The HOME
 // must also be a short path (socket path limit). The plugin is installed from a

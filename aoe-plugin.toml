@@ -42,7 +42,7 @@ platforms = ["linux", "macos"]
 command = ["npm", "run", "build"]
 platforms = ["linux", "macos"]
 
-# Generate a plugin-relative launcher under .aoe-build/node/bin that pins the
+# Generate plugin-relative launchers under .aoe-build/node/bin that pins the
 # build-time node binary, so runtime launch never depends on the daemon PATH.
 [[runtime.build]]
 command = ["node", "scripts/write-aoe-wrapper.mjs"]
