@@ -5,7 +5,8 @@ Claude Code integration plugin for Agent of Empires
 An [Agent of Empires](https://github.com/agent-of-empires/agent-of-empires)
 plugin. It declares a runtime worker that speaks JSON-RPC 2.0 over
 newline-delimited JSON on stdio. The worker is a no-op for now: it answers every
-request with `-32601`.
+request with `-32601`. It also takes over the bundled `claude` ACP agent behind a
+proxy, `claude-proxy` (see below).
 
 ## Install into Agent of Empires
 
@@ -21,17 +22,39 @@ The host runs the manifest's `[[runtime.build]]` steps at install time and then
 launches the plugin-relative worker entrypoint under `.aoe-build/`. Manage the
 plugin from the TUI, the web dashboard, or `aoe plugin {enable,disable,update}`.
 
+## Proxy entrypoint
+
+`claude-proxy` (`src/proxy.ts`, launcher `.aoe-build/node/bin/claude-proxy`) is the
+plugin proxy the host puts between its ACP runner and the Claude adapter. It is
+built on the SDK in `src/proxy-sdk/` and currently registers no interpreters: it
+relays the adapter's stream byte for byte and adds the `_meta.aoe.proxy` hello to
+the initialize result (plugin id `agent-of-empires.claude`, protocol 1, primitive
+schema 3).
+
+- Argv: `claude-proxy <adapter command> [adapter args...]`. There is no `--`
+  separator. With no adapter command it prints a usage line and exits 2.
+- Env: `AOE_PROXY_LAUNCH_CONFIG` is removed from the adapter's environment.
+  Everything else is inherited.
+- Fds: every open fd from 3 to 15 is passed to the adapter at the same number,
+  so the sandbox env fd 9 (`--env-file /dev/fd/9`) reaches it.
+- The manifest declares the `acp` table with `failure_policy = "neutral_boot"` and
+  no `adapter`, `env` or `compat` table. The adapter pin is intentionally left to
+  the host's bundled `claude-agent-acp`.
+- Measured p95 latency and RSS: not yet measured. Tracked as a follow-up.
+
 ## Layout
 
 ```
-aoe-plugin.toml        the manifest (runtime worker)
+aoe-plugin.toml        the manifest (runtime worker, claude ACP takeover)
 package.json           build + dev tooling (tsc, eslint, vitest)
 tsconfig.json
 src/
   index.ts             the JSON-RPC worker loop
   rpc.ts               response builders
+  proxy.ts             the claude-proxy entrypoint
+  proxy-sdk/           the ACP proxy SDK
 scripts/
-  write-aoe-wrapper.mjs generates the plugin-relative launcher
+  write-aoe-wrapper.mjs generates the plugin-relative launchers
 test/                  worker-contract and framing tests
 test/e2e/              install smoke against the pinned aoe release (npm run test:e2e)
 tests/aoe-pin.toml     the single core pin (version + rev)
@@ -45,7 +68,7 @@ tests/manifest/        Rust crate that validates the manifest against a pinned c
 npm ci          # install deps
 npm run lint    # eslint
 npm run build   # compile TypeScript to .aoe-build/dist/
-npm test        # vitest
+npm test        # vitest (run the build first: the proxy tests spawn .aoe-build/dist/proxy.js)
 ```
 
 Validate the manifest against the pinned core release:
