@@ -62,11 +62,14 @@ function validateLifecycle(aoe: AoePrimitives): void {
     if (!run) {
       continue;
     }
+    if (typeof run.id !== "string" || run.id.trim() === "") {
+      throw new Error("run id must not be blank");
+    }
     if (run.state === "ended") {
       if (run.ttl_ms != null) {
         throw new Error(`${run.id}: an ended run must omit ttl_ms`);
       }
-    } else if (run.ttl_ms != null) {
+    } else {
       validateTtl(run.ttl_ms);
     }
   }

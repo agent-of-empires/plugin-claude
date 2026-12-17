@@ -76,6 +76,10 @@ describe("schema conformance", () => {
     expect(bad({ ephemeral: true, wakeup: { at: "2026-12-17T10:00:00Z" } })).toThrow(/ephemeral/);
     expect(bad({ ephemeral: true, monitor: {} })).toThrow(/ephemeral/);
     expect(bad({ background_task: { id: "b", state: "ended", ttl_ms: 5 } })).toThrow(/ttl_ms/);
+    expect(bad({ background_task: { id: " ", state: "ended" } })).toThrow(/blank/);
+    expect(bad({ workflow_run: { id: " ", state: "started", ttl_ms: 5 } })).toThrow(/blank/);
+    expect(bad({ background_task: { id: "b", state: "started" } })).toThrow(/ttl/);
+    expect(bad({ workflow_run: { id: "w", state: "started" } })).toThrow(/ttl/);
     expect(bad({ workflow_run: { id: "w", state: "started", ttl_ms: 3_600_001 } })).toThrow(/ttl/);
     expect(() => validateEmission({ sessionId: "", update: body, aoe: {} })).toThrow(/sessionId/);
   });
