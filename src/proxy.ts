@@ -14,6 +14,7 @@ if (!command) {
   console.error("usage: claude-proxy <adapter command> [adapter args...]");
   process.exitCode = 2;
 } else {
+  const passFds = sandboxFds(args);
   const env = { ...process.env };
   delete env[LAUNCH_CONFIG_ENV];
   try {
@@ -25,10 +26,14 @@ if (!command) {
       env,
       // The sandbox hands its env file over as fd 9 (`--env-file /dev/fd/9`): pass it
       // through at the same number, and only then. Node holds its own fds 3..10 on macOS.
-      passFds: sandboxFds(args),
+      passFds,
     }).run();
   } catch (err) {
-    console.error(err);
+    if ((err as NodeJS.ErrnoException).code === "EBADF" && passFds.includes(9)) {
+      console.error("claude-proxy: the adapter argv names --env-file /dev/fd/9 but fd 9 is not open, so it cannot be passed on");
+    } else {
+      console.error(err);
+    }
     process.exitCode = 1;
   }
 }
