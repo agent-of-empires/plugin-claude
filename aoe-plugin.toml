@@ -10,17 +10,19 @@ name = "Claude Code"
 version = "0.2.0"
 # Manifest schema / host API version. The host rejects a manifest whose
 # api_version it does not support.
-api_version = 25
+api_version = 46
 # Host-app compatibility range (a different axis from api_version). The host
 # refuses install/update outside this range. Requires api_version >= 4.
-aoe_version = ">=1.26.0, <2.0.0"
+aoe_version = ">=1.29.0, <2.0.0"
 description = "Claude Code integration plugin for Agent of Empires"
 
 # Capability grants are prompted at install and pinned to the manifest hash.
-# Declare only what the worker actually uses. `runtime.worker` is required to run
-# any plugin code at all. Add more (net, session.read, notifications, ...) as the
-# worker grows; see the capability table in the plugin API reference.
-capabilities = ["runtime.worker"]
+# Declare only what the plugin actually uses. `runtime.worker` is required to run
+# any plugin code at all. `acp.agent.provide` lets the `acp` table below put the
+# claude-proxy in front of the Claude adapter. Add more (net, session.read,
+# notifications, ...) as the plugin grows; see the capability table in the plugin
+# API reference.
+capabilities = ["runtime.worker", "acp.agent.provide"]
 
 # Tier 1 worker: the executable the host spawns and supervises, speaking ndjson
 # JSON-RPC over stdio. The entrypoint MUST be plugin-relative so the daemon's
@@ -45,3 +47,22 @@ platforms = ["linux", "macos"]
 [[runtime.build]]
 command = ["node", "scripts/write-aoe-wrapper.mjs"]
 platforms = ["linux", "macos"]
+
+# Claude takeover: an `acp` table on the bundled `claude` tool replaces its built-in
+# ACP agents, and `acp.id` must equal the tool name. The adapter, its env and its
+# compat checks stay with the host's bundled claude-agent-acp, so none are declared
+# here. The proxy command is plugin-relative, written by scripts/write-aoe-wrapper.mjs.
+[[agent_integrations]]
+tool = "claude"
+display_name = "Claude Code"
+
+[agent_integrations.acp]
+id = "claude"
+aliases = ["claude-code"]
+display_name = "Claude Code"
+failure_policy = "neutral_boot"
+
+[agent_integrations.acp.proxy]
+command = ".aoe-build/node/bin/claude-proxy"
+protocol_version = 1
+primitive_schema_version = 3
