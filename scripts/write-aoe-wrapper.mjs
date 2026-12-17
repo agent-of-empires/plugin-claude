@@ -22,7 +22,10 @@ for (const [name, target] of Object.entries(launchers)) {
   const out = resolve(root, ".aoe-build/node/bin", name);
 
   mkdirSync(dirname(out), { recursive: true });
-  writeFileSync(out, `#!/bin/sh\nexec ${shQuote(node)} ${shQuote(entrypoint)} "$@"\n`);
+  // `--` stops node from scanning the plugin's argv for `--env-file`. Node reads that file
+  // at startup even after the script name; on macOS `/dev/fd/9` shares its offset with
+  // fd 9, so the proxy's own node would drain the sandbox env file before docker does.
+  writeFileSync(out, `#!/bin/sh\nexec ${shQuote(node)} -- ${shQuote(entrypoint)} "$@"\n`);
   chmodSync(out, 0o755);
 
   console.log(`wrote ${out}`);
