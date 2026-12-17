@@ -1,3 +1,4 @@
+#!/usr/bin/env node
 // Agent of Empires worker: JSON-RPC 2.0 over newline-delimited JSON on stdio.
 //
 // The host spawns this process and sends one JSON-RPC request per line on stdin.

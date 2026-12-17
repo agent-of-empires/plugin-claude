@@ -1,3 +1,4 @@
+#!/usr/bin/env node
 // claude-proxy: the ACP proxy entrypoint the host launches in front of the
 // Claude adapter. Argv contract: `claude-proxy <adapter command> [adapter args...]`,
 // with no `--` separator. It relays the adapter's ACP stream byte for byte and adds
