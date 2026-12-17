@@ -41,6 +41,10 @@ schema 3).
 - The manifest declares the `acp` table with `failure_policy = "neutral_boot"` and
   no `adapter`, `env` or `compat` table. The adapter pin is intentionally left to
   the host's bundled `claude-agent-acp`.
+- Launch path: the host runs the generated `.aoe-build/node/bin/claude-proxy`, which
+  execs `node -- proxy.js` so Node does not read `--env-file /dev/fd/9` itself. The
+  npm `bin` entry runs `proxy.js` directly and is not safe for sandboxed launches
+  on macOS.
 - Measured p95 latency and RSS: not yet measured.
 - Costs of declaring a proxy (core `docs/plugin-api.md`, v1.29.0): an agent row
   that declares a proxy is not probed, so its model and mode catalog stays empty
