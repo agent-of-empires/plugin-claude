@@ -42,6 +42,10 @@ schema 3).
   no `adapter`, `env` or `compat` table. The adapter pin is intentionally left to
   the host's bundled `claude-agent-acp`.
 - Measured p95 latency and RSS: not yet measured.
+- Costs of declaring a proxy (core `docs/plugin-api.md`, v1.29.0): an agent row
+  that declares a proxy is not probed, so its model and mode catalog stays empty
+  until a real session runs; the bundled disk import of Claude conversations is
+  not offered; and `aoe session import --structured` refuses it.
 
 ## Layout
 
