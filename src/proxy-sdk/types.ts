@@ -50,6 +50,8 @@ export interface ProxyOptions {
   interpreters?: Interpreter[];
   env?: NodeJS.ProcessEnv;
   cwd?: string;
+  /** Open parent fds (3 and up) handed to the adapter at the same number. Each must be open in this process. */
+  passFds?: number[];
   /** Milliseconds between a forwarded signal and SIGKILL. Default 5000. */
   killGraceMs?: number;
   /** Trace path. Default: env AOE_ACP_PROXY_TRACE. */

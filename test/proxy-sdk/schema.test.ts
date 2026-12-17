@@ -35,7 +35,7 @@ describe("schema conformance", () => {
     emissions.forEach((e, i) => {
       const aoe = aoeOf(buildFrame(e, `k:${i}`, 3));
       expect(envelope(aoe), JSON.stringify(envelope.errors)).toBe(true);
-      expect(aoe).toMatchObject({ v: 1, key: `k:${i}`, after_adapter_sequence: 3 });
+      expect(aoe).toMatchObject({ v: 3, key: `k:${i}`, after_adapter_sequence: 3 });
       const lease = aoe.lease as { op?: string } | undefined;
       if (lease) {
         // The schema leaves `op` optional but the contract requires it.
@@ -54,7 +54,7 @@ describe("schema conformance", () => {
     const line = Buffer.from('{"jsonrpc":"2.0","id":1,"result":{"protocolVersion":1}}\n');
     const out = JSON.parse(injectHello(line, "my-plugin").toString("utf8"));
     expect(hello(out.result._meta.aoe.proxy), JSON.stringify(hello.errors)).toBe(true);
-    expect(hello({ plugin_id: " ", protocol_version: 1, primitive_schema_version: 1 })).toBe(false);
+    expect(hello({ plugin_id: " ", protocol_version: 1, primitive_schema_version: 3 })).toBe(false);
   });
 
   it("rejects what the contract forbids", () => {

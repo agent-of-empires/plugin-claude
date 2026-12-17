@@ -5,7 +5,7 @@ import { splitDelimiter } from "./lines.js";
 import type { Emission, LeaseOp } from "./types.js";
 
 export const PROTOCOL_VERSION = 1;
-export const PRIMITIVE_SCHEMA_VERSION = 1;
+export const PRIMITIVE_SCHEMA_VERSION = 3;
 export const LEASE_TTL_MIN_MS = 1;
 export const LEASE_TTL_MAX_MS = 3_600_000;
 

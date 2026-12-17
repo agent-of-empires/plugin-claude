@@ -103,7 +103,7 @@ describe("passthrough identity", () => {
     expect(hello.result.agent_info).toEqual({ name: "fixture" });
     expect(hello.result._meta).toEqual({
       vendor: { x: 1 },
-      aoe: { other: true, proxy: { plugin_id: "test-plugin", protocol_version: 1, primitive_schema_version: 1 } },
+      aoe: { other: true, proxy: { plugin_id: "test-plugin", protocol_version: 1, primitive_schema_version: 3 } },
     });
     expect(out[1]).toBe('{"jsonrpc":"2.0","id":8,"result":{"sessionId":"s1"}}');
   });

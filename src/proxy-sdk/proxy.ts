@@ -16,6 +16,21 @@ const SIGNALS = ["SIGINT", "SIGTERM", "SIGHUP"] as const;
 const DEFAULT_KILL_GRACE_MS = 5000;
 const HIGH_WATER_BYTES = 1024 * 1024;
 
+/** Spawn stdio whose array index equals the fd number, so each passed fd keeps its number in the adapter. */
+function stdioFor(passFds: number[]): Array<"pipe" | "inherit" | "ignore" | number> {
+  const stdio: Array<"pipe" | "inherit" | "ignore" | number> = ["pipe", "pipe", "inherit"];
+  for (const fd of passFds) {
+    if (!Number.isInteger(fd) || fd < 3) {
+      throw new Error(`passFds entries must be integers >= 3, got ${String(fd)}`);
+    }
+    while (stdio.length < fd) {
+      stdio.push("ignore");
+    }
+    stdio[fd] = fd;
+  }
+  return stdio;
+}
+
 /** Resolves when the promise settles or after `ms`, whichever comes first. */
 function bounded(promise: Promise<unknown>, ms: number): Promise<void> {
   return new Promise<void>((resolve) => {
@@ -99,11 +114,11 @@ export class Proxy {
       let child: ChildProcessByStdio<Writable, Readable, null>;
       try {
         child = spawn(this.opts.command, this.opts.args ?? [], {
-          stdio: ["pipe", "pipe", "inherit"],
+          stdio: stdioFor(this.opts.passFds ?? []),
           env: this.opts.env,
           cwd: this.opts.cwd,
           shell: false,
-        });
+        }) as ChildProcessByStdio<Writable, Readable, null>;
       } catch (err) {
         trace?.close();
         this.leases.dispose();
