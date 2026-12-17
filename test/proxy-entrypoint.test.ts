@@ -1,12 +1,14 @@
 // claude-proxy end to end: spawns the built entrypoint (run `npm run build` first).
-import { spawn } from "node:child_process";
-import { closeSync, existsSync, mkdtempSync, openSync, rmSync, writeFileSync } from "node:fs";
+import { execFileSync, spawn } from "node:child_process";
+import { closeSync, existsSync, mkdtempSync, openSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
 const PROXY = fileURLToPath(new URL("../.aoe-build/dist/proxy.js", import.meta.url));
+const ROOT = fileURLToPath(new URL("..", import.meta.url));
+const LAUNCHER = join(ROOT, ".aoe-build/node/bin/claude-proxy");
 const SHIM = fileURLToPath(new URL("./fixtures/shim.mjs", import.meta.url));
 const PROBE = fileURLToPath(new URL("./fixtures/probe.mjs", import.meta.url));
 const ACP_ADAPTER = fileURLToPath(new URL("./proxy-sdk/fixtures/adapter.mjs", import.meta.url));
@@ -73,6 +75,7 @@ beforeAll(() => {
   if (!existsSync(PROXY)) {
     throw new Error("missing .aoe-build/dist/proxy.js: run `npm run build` first");
   }
+  execFileSync(process.execPath, ["scripts/write-aoe-wrapper.mjs"], { cwd: ROOT, stdio: "ignore" });
   dir = mkdtempSync(join(tmpdir(), "claude-proxy-"));
 });
 
@@ -134,7 +137,9 @@ describe("claude-proxy", () => {
     writeFileSync(file, "SANDBOX_VAR=1\n");
     const fd = openSync(file, "r");
     try {
-      const out = await run(process.execPath, [PROXY, process.execPath, PROBE, "--env-file", "/dev/fd/9"], {
+      // The launcher (not `node proxy.js`) is the real entry, and `--` keeps the probe's own
+      // node from reading the env file as a node option.
+      const out = await run(LAUNCHER, [process.execPath, "--", PROBE, "--env-file", "/dev/fd/9"], {
         fds: { 9: fd },
       });
       expect(JSON.parse(lines(out.stdout)[0]).fd9).toBe("SANDBOX_VAR=1\n");
@@ -145,14 +150,18 @@ describe("claude-proxy", () => {
 
   it("strips AOE_PROXY_LAUNCH_CONFIG from the adapter env", async () => {
     const env = { ...process.env, AOE_PROXY_LAUNCH_CONFIG: "/tmp/launch.json" };
-    const out = await run(process.execPath, [PROXY, process.execPath, PROBE, "--flag", "value"], { env });
+    const out = await run(LAUNCHER, [process.execPath, "--", PROBE, "--flag", "value"], { env });
     const probe = JSON.parse(lines(out.stdout)[0]);
     expect(probe.launchConfig).toBeNull();
     expect(probe.args).toEqual(["--flag", "value"]);
   });
 
   it("fails with a usage error without an adapter command", async () => {
-    const out = await run(process.execPath, [PROXY]);
+    const out = await run(LAUNCHER, []);
     expect(out.code).toBe(2);
+  });
+
+  it("generates a launcher that execs node with -- before the proxy entrypoint", () => {
+    expect(readFileSync(LAUNCHER, "utf8")).toMatch(/^#!\/bin\/sh\nexec '[^']+' -- '[^']+\/dist\/proxy\.js' "\$@"\n$/);
   });
 });
