@@ -1,6 +1,6 @@
 # ACP proxy SDK
 
-An inline stdio proxy between the aoe worker (the proxy's own stdin/stdout, NDJSON) and a spawned ACP adapter (stderr inherited). It relays both directions byte for byte. It only does three things: add the `_meta.aoe.proxy` hello to the initialize result, run interpreters over agent-to-client frames, and manage leases. Contract: core `docs/development/internals/acp-primitive-contract.md`. The vendored schema (`schema/aoe-meta-v3.schema.json`) is pinned to core v1.29.0 (commit bf404d230fc31073ece903870f265e207fb8cb8e).
+An inline stdio proxy between the aoe worker (the proxy's own stdin/stdout, NDJSON) and a spawned ACP adapter (stderr inherited). It relays both directions byte for byte. It only does three things: add the `_meta.aoe.proxy` hello to the initialize result, run interpreters over agent-to-client frames, and manage leases. Contract: core `docs/development/internals/acp-primitive-contract.md`. The vendored schema (`schema/aoe-meta-v3.schema.json`) is pinned to core v1.29.0 (commit beca877475b1bc26eb7e474aa1d761ac3a4ee768).
 
 ```ts
 import { createProxy } from "./proxy-sdk/index.js";
