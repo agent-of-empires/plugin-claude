@@ -35,8 +35,9 @@ schema 3).
   separator. With no adapter command it prints a usage line and exits 2.
 - Env: `AOE_PROXY_LAUNCH_CONFIG` is removed from the adapter's environment.
   Everything else is inherited.
-- Fds: every open fd from 3 to 15 is passed to the adapter at the same number,
-  so the sandbox env fd 9 (`--env-file /dev/fd/9`) reaches it.
+- Fds: fd 9 is passed to the adapter at the same number only when the adapter
+  argv names `/dev/fd/9` (the sandbox `--env-file /dev/fd/9` contract). Otherwise
+  no extra fd is passed.
 - The manifest declares the `acp` table with `failure_policy = "neutral_boot"` and
   no `adapter`, `env` or `compat` table. The adapter pin is intentionally left to
   the host's bundled `claude-agent-acp`.

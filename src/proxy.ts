@@ -3,26 +3,10 @@
 // with no `--` separator. It relays the adapter's ACP stream byte for byte and adds
 // the proxy hello to the initialize result.
 
-import { fstatSync } from "node:fs";
 import { createProxy } from "./proxy-sdk/index.js";
 
 const PLUGIN_ID = "agent-of-empires.claude";
 const LAUNCH_CONFIG_ENV = "AOE_PROXY_LAUNCH_CONFIG";
-const MAX_PASSED_FD = 15;
-
-/** Every open fd from 3 up, so the sandbox env fd (9) reaches the adapter at its own number. */
-function openFds(): number[] {
-  const fds: number[] = [];
-  for (let fd = 3; fd <= MAX_PASSED_FD; fd += 1) {
-    try {
-      fstatSync(fd);
-      fds.push(fd);
-    } catch {
-      // Closed: nothing to pass.
-    }
-  }
-  return fds;
-}
 
 const [command, ...args] = process.argv.slice(2);
 if (!command) {
@@ -38,7 +22,9 @@ if (!command) {
       args,
       interpreters: [],
       env,
-      passFds: openFds(),
+      // The sandbox hands its env file over as fd 9 (`--env-file /dev/fd/9`): pass it
+      // through at the same number, and only then. Node holds its own fds 3..10 on macOS.
+      passFds: args.some((a) => a.includes("/dev/fd/9")) ? [9] : [],
     }).run();
   } catch (err) {
     console.error(err);

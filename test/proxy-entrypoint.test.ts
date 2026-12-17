@@ -95,7 +95,7 @@ describe("claude-proxy", () => {
     });
   });
 
-  it("relays a real ACP agent byte for byte, apart from the hello", async () => {
+  it("relays a real ACP agent with identical lines, apart from the hello", async () => {
     const input = [
       JSON.stringify(initialize),
       JSON.stringify({
@@ -129,12 +129,14 @@ describe("claude-proxy", () => {
     expect(proxied.code).toBe(direct.code);
   });
 
-  it("passes fd 9 to the adapter at the same number", async () => {
+  it("passes fd 9 to the adapter at the same number when the argv names /dev/fd/9", async () => {
     const file = join(dir, "fd9.env");
     writeFileSync(file, "SANDBOX_VAR=1\n");
     const fd = openSync(file, "r");
     try {
-      const out = await run(process.execPath, [PROXY, process.execPath, PROBE], { fds: { 9: fd } });
+      const out = await run(process.execPath, [PROXY, process.execPath, PROBE, "--env-file", "/dev/fd/9"], {
+        fds: { 9: fd },
+      });
       expect(JSON.parse(lines(out.stdout)[0]).fd9).toBe("SANDBOX_VAR=1\n");
     } finally {
       closeSync(fd);
