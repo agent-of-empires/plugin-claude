@@ -5,6 +5,6 @@ edition = "2021"
 publish = false
 
 [dependencies]
-# v1.26.0, the first stable release that accepts API_VERSION = 25.
-aoe-plugin-api = { git = "https://github.com/agent-of-empires/agent-of-empires.git", rev = "3ff3a297583df1ec7b44ff73dacfbef71bb05076" }
+# v1.29.0, the release that accepts API_VERSION = 46.
+aoe-plugin-api = { git = "https://github.com/agent-of-empires/agent-of-empires.git", rev = "beca877475b1bc26eb7e474aa1d761ac3a4ee768" }
 toml = "1.1"

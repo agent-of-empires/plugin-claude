@@ -53,10 +53,38 @@ mod tests {
         }
     }
 
+    /// The plugin takes over the bundled `claude` tool through an `acp` table.
     #[test]
-    fn shipped_manifest_declares_no_agent_tools() {
+    fn shipped_manifest_declares_claude_acp_takeover() {
         let manifest: PluginManifest = toml::from_str(MANIFEST).expect("manifest must parse");
-        assert_declarations(&manifest, &[]);
+        assert_declarations(&manifest, &["claude"]);
+        let acp = manifest.agent_integrations[0]
+            .acp
+            .as_ref()
+            .expect("the claude tool needs an acp table");
+        assert_eq!(acp.id, "claude");
+        assert_eq!(acp.aliases, ["claude-code"]);
+        assert!(manifest
+            .capabilities
+            .iter()
+            .any(|cap| cap.as_str() == "acp.agent.provide"));
+    }
+
+    /// The built launcher cannot be asserted here; the path must stay plugin-relative.
+    #[test]
+    fn proxy_command_is_plugin_relative() {
+        let manifest: PluginManifest = toml::from_str(MANIFEST).expect("manifest must parse");
+        let acp = manifest.agent_integrations[0]
+            .acp
+            .as_ref()
+            .expect("the claude tool needs an acp table");
+        let command = acp.proxy.command.as_str();
+        assert!(!command.starts_with('/'), "proxy command must be relative");
+        assert!(
+            command.split('/').all(|part| part != ".."),
+            "proxy command must not contain `..`"
+        );
+        assert_eq!(command, ".aoe-build/node/bin/claude-proxy");
     }
 
     /// A manifest that lacks an expected tool must fail the declaration check.
@@ -118,15 +146,15 @@ provider_versions = [">=1.0.0"]
         }
     }
 
-    /// The pinned host accepts API 25, so the shipped manifest must validate cleanly there.
+    /// The pinned host accepts API 46, so the shipped manifest must validate cleanly there.
     #[test]
     fn manifest_validates_against_pinned_host() {
         let manifest: PluginManifest = toml::from_str(MANIFEST)
             .expect("plugin manifest must parse against the pinned AoE schema");
         if let Err(error) = manifest.validate() {
-            panic!("the manifest must validate against the released API 25 host: {error:?}");
+            panic!("the manifest must validate against the released API 46 host: {error:?}");
         }
-        assert_eq!(manifest.api_version, 25);
+        assert_eq!(manifest.api_version, 46);
         assert_eq!(manifest.id.to_string(), "agent-of-empires.claude");
         assert!(manifest.commands.is_empty());
         assert!(manifest.settings.is_empty());
