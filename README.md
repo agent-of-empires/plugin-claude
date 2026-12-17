@@ -41,7 +41,7 @@ schema 3).
 - The manifest declares the `acp` table with `failure_policy = "neutral_boot"` and
   no `adapter`, `env` or `compat` table. The adapter pin is intentionally left to
   the host's bundled `claude-agent-acp`.
-- Measured p95 latency and RSS: not yet measured. Tracked as a follow-up.
+- Measured p95 latency and RSS: not yet measured.
 
 ## Layout
 
