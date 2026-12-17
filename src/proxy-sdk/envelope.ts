@@ -2,7 +2,7 @@
 
 import { randomBytes } from "node:crypto";
 import { splitDelimiter } from "./lines.js";
-import type { Emission, LeaseOp } from "./types.js";
+import type { AoePrimitives, Emission, LeaseOp } from "./types.js";
 
 export const PROTOCOL_VERSION = 1;
 export const PRIMITIVE_SCHEMA_VERSION = 3;
@@ -50,6 +50,28 @@ export function validateTtl(ttl: unknown): asserts ttl is number {
   }
 }
 
+const LIFECYCLE_PRIMITIVES = ["background_task", "workflow_run", "wakeup", "monitor"] as const;
+
+/** The schema documents these rules but cannot express them. */
+function validateLifecycle(aoe: AoePrimitives): void {
+  const present = LIFECYCLE_PRIMITIVES.filter((name) => aoe[name] != null);
+  if (aoe.ephemeral === true && present.length > 0) {
+    throw new Error(`${present.join(", ")} must not be set with ephemeral: true`);
+  }
+  for (const run of [aoe.background_task, aoe.workflow_run]) {
+    if (!run) {
+      continue;
+    }
+    if (run.state === "ended") {
+      if (run.ttl_ms != null) {
+        throw new Error(`${run.id}: an ended run must omit ttl_ms`);
+      }
+    } else if (run.ttl_ms != null) {
+      validateTtl(run.ttl_ms);
+    }
+  }
+}
+
 export function validateEmission(emission: Emission): void {
   if (typeof emission.sessionId !== "string" || emission.sessionId === "") {
     throw new Error("emission.sessionId must be a non-empty string");
@@ -69,6 +91,7 @@ export function validateEmission(emission: Emission): void {
   if (emission.aoe.lease) {
     validateLease(emission.aoe.lease);
   }
+  validateLifecycle(emission.aoe);
 }
 
 /** Builds one framed `session/update` line for an emission. */

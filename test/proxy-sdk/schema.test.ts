@@ -24,6 +24,11 @@ const emissions: Emission[] = [
   { sessionId: "s", update: body, aoe: { lease: { id: "l", kind: "busy", op: "acquire", ttl_ms: 5000 } } },
   { sessionId: "s", update: body, aoe: { lease: { id: "l", kind: "task", op: "renew", ttl_ms: 1 } } },
   { sessionId: "s", update: body, aoe: { lease: { id: "l", kind: "compaction", op: "release" } } },
+  { sessionId: "s", update: body, aoe: { background_task: { id: "b", state: "started", ttl_ms: 5000 } } },
+  { sessionId: "s", update: body, aoe: { background_task: { id: "b", state: "ended", status: "failed", exit_code: 2 } } },
+  { sessionId: "s", update: body, aoe: { workflow_run: { id: "w", state: "started", ttl_ms: 5000, progress: { label: "l", completed: 1, total: 2 } } } },
+  { sessionId: "s", update: body, aoe: { wakeup: { at: "2026-12-17T10:00:00Z", reason: null } } },
+  { sessionId: "s", update: body, aoe: { monitor: { description: "d" } } },
 ];
 
 function aoeOf(frame: Buffer): Record<string, unknown> {
@@ -66,6 +71,12 @@ describe("schema conformance", () => {
     expect(bad({ lease: { id: "l", kind: "busy", op: "renew", ttl_ms: 3_600_001 } })).toThrow(/ttl/);
     expect(bad({ lease: { id: "l", kind: "busy", op: "release", ttl_ms: 5 } })).toThrow(/ttl/);
     expect(bad({ lease: { id: "", kind: "busy", op: "release" } })).toThrow(/id/);
+    expect(bad({ ephemeral: true, background_task: { id: "b", state: "started" } })).toThrow(/ephemeral/);
+    expect(bad({ ephemeral: true, workflow_run: { id: "w", state: "started" } })).toThrow(/ephemeral/);
+    expect(bad({ ephemeral: true, wakeup: { at: "2026-12-17T10:00:00Z" } })).toThrow(/ephemeral/);
+    expect(bad({ ephemeral: true, monitor: {} })).toThrow(/ephemeral/);
+    expect(bad({ background_task: { id: "b", state: "ended", ttl_ms: 5 } })).toThrow(/ttl_ms/);
+    expect(bad({ workflow_run: { id: "w", state: "started", ttl_ms: 3_600_001 } })).toThrow(/ttl/);
     expect(() => validateEmission({ sessionId: "", update: body, aoe: {} })).toThrow(/sessionId/);
   });
 });
