@@ -3,6 +3,7 @@
 // with no `--` separator. It relays the adapter's ACP stream byte for byte and adds
 // the proxy hello to the initialize result.
 
+import { sandboxFds } from "./proxy-fds.js";
 import { createProxy } from "./proxy-sdk/index.js";
 
 const PLUGIN_ID = "agent-of-empires.claude";
@@ -24,7 +25,7 @@ if (!command) {
       env,
       // The sandbox hands its env file over as fd 9 (`--env-file /dev/fd/9`): pass it
       // through at the same number, and only then. Node holds its own fds 3..10 on macOS.
-      passFds: args.some((a) => a.includes("/dev/fd/9")) ? [9] : [],
+      passFds: sandboxFds(args),
     }).run();
   } catch (err) {
     console.error(err);
