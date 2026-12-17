@@ -5,7 +5,8 @@
   "type": "module",
   "license": "MIT",
   "bin": {
-    "claude-worker": ".aoe-build/dist/index.js"
+    "claude-worker": ".aoe-build/dist/index.js",
+    "claude-proxy": ".aoe-build/dist/proxy.js"
   },
   "scripts": {
     "build": "tsc",
