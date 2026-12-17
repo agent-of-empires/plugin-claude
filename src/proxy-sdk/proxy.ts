@@ -17,7 +17,7 @@ const DEFAULT_KILL_GRACE_MS = 5000;
 const HIGH_WATER_BYTES = 1024 * 1024;
 
 /** Spawn stdio whose array index equals the fd number, so each passed fd keeps its number in the adapter. */
-function stdioFor(passFds: number[]): Array<"pipe" | "inherit" | "ignore" | number> {
+export function stdioFor(passFds: number[]): Array<"pipe" | "inherit" | "ignore" | number> {
   const stdio: Array<"pipe" | "inherit" | "ignore" | number> = ["pipe", "pipe", "inherit"];
   for (const fd of passFds) {
     if (!Number.isInteger(fd) || fd < 3) {
