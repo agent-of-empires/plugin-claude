@@ -5,7 +5,7 @@ export default tseslint.config(
   js.configs.recommended,
   ...tseslint.configs.recommended,
   {
-    ignores: [".aoe-build/"],
+    ignores: [".aoe-build/", "test/fixtures/shim.mjs"],
   },
   {
     rules: {
