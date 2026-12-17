@@ -1,5 +1,6 @@
 #[cfg(test)]
 mod tests {
+    use aoe_plugin_api::agent_integration::AcpFailurePolicy;
     use aoe_plugin_api::PluginManifest;
     use std::collections::BTreeSet;
 
@@ -64,6 +65,9 @@ mod tests {
             .expect("the claude tool needs an acp table");
         assert_eq!(acp.id, "claude");
         assert_eq!(acp.aliases, ["claude-code"]);
+        assert_eq!(acp.failure_policy, AcpFailurePolicy::NeutralBoot);
+        assert_eq!(acp.proxy.protocol_version, 1);
+        assert_eq!(acp.proxy.primitive_schema_version, 3);
         assert!(manifest
             .capabilities
             .iter()
