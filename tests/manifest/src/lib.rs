@@ -59,7 +59,10 @@ mod tests {
     fn shipped_manifest_declares_claude_acp_takeover() {
         let manifest: PluginManifest = toml::from_str(MANIFEST).expect("manifest must parse");
         assert_declarations(&manifest, &["claude"]);
-        let acp = manifest.agent_integrations[0]
+        let acp = manifest
+            .agent_integrations
+            .first()
+            .expect("the manifest must declare the claude agent integration")
             .acp
             .as_ref()
             .expect("the claude tool needs an acp table");
@@ -78,7 +81,10 @@ mod tests {
     #[test]
     fn proxy_command_is_plugin_relative() {
         let manifest: PluginManifest = toml::from_str(MANIFEST).expect("manifest must parse");
-        let acp = manifest.agent_integrations[0]
+        let acp = manifest
+            .agent_integrations
+            .first()
+            .expect("the manifest must declare the claude agent integration")
             .acp
             .as_ref()
             .expect("the claude tool needs an acp table");
