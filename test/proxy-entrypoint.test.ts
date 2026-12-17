@@ -162,6 +162,6 @@ describe("claude-proxy", () => {
   });
 
   it("generates a launcher that execs node with -- before the proxy entrypoint", () => {
-    expect(readFileSync(LAUNCHER, "utf8")).toMatch(/^#!\/bin\/sh\nexec '[^']+' -- '[^']+\/dist\/proxy\.js' "\$@"\n$/);
+    expect(readFileSync(LAUNCHER, "utf8")).toMatch(/^#!\/bin\/sh\nexec '(?:[^']|'\\'')+' -- '(?:[^']|'\\'')+\/dist\/proxy\.js' "\$@"\n$/);
   });
 });
