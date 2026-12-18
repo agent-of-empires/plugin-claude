@@ -81,6 +81,9 @@ describe("schema conformance", () => {
     expect(bad({ background_task: { id: "b", state: "started" } })).toThrow(/ttl/);
     expect(bad({ workflow_run: { id: "w", state: "started" } })).toThrow(/ttl/);
     expect(bad({ workflow_run: { id: "w", state: "started", ttl_ms: 3_600_001 } })).toThrow(/ttl/);
+    expect(bad({ background_task: { id: "b", state: "bogus", ttl_ms: 5 } })).toThrow(/state must be/);
+    expect(bad({ workflow_run: { id: "w", state: "end", ttl_ms: 5 } })).toThrow(/state must be/);
+    expect(bad({ background_task: { id: "b", ttl_ms: 5 } })).toThrow(/state must be/);
     expect(() => validateEmission({ sessionId: "", update: body, aoe: {} })).toThrow(/sessionId/);
   });
 });

@@ -58,12 +58,18 @@ function validateLifecycle(aoe: AoePrimitives): void {
   if (aoe.ephemeral === true && present.length > 0) {
     throw new Error(`${present.join(", ")} must not be set with ephemeral: true`);
   }
-  for (const run of [aoe.background_task, aoe.workflow_run]) {
+  for (const [name, run] of [
+    ["background_task", aoe.background_task],
+    ["workflow_run", aoe.workflow_run],
+  ] as const) {
     if (!run) {
       continue;
     }
     if (typeof run.id !== "string" || run.id.trim() === "") {
       throw new Error("run id must not be blank");
+    }
+    if (run.state !== "started" && run.state !== "ended") {
+      throw new Error(`${name} ${run.id}: state must be "started" or "ended"`);
     }
     if (run.state === "ended") {
       if (run.ttl_ms != null) {
