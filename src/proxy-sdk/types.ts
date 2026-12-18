@@ -18,14 +18,16 @@ export type LeaseOp =
 export type RunState = "started" | "ended";
 export type TaskOutcome = "completed" | "failed" | "stopped" | "killed";
 
-/** `started` holds a task lease for `ttl_ms`; `ended` releases it, takes no `ttl_ms` and may carry the outcome. */
-export interface BackgroundTask {
+interface BackgroundTaskBase {
   id: string;
-  state: RunState;
-  ttl_ms?: number | null;
   status?: TaskOutcome | null;
   exit_code?: number | null;
 }
+
+/** `started` holds a task lease for `ttl_ms`; `ended` releases it, takes no `ttl_ms` and may carry the outcome. */
+export type BackgroundTask =
+  | (BackgroundTaskBase & { state: "started"; ttl_ms: number })
+  | (BackgroundTaskBase & { state: "ended"; ttl_ms?: null });
 
 export interface RunProgress {
   label?: string | null;
@@ -33,13 +35,15 @@ export interface RunProgress {
   total?: number | null;
 }
 
-/** Same lease rules as {@link BackgroundTask}. */
-export interface WorkflowRun {
+interface WorkflowRunBase {
   id: string;
-  state: RunState;
-  ttl_ms?: number | null;
   progress?: RunProgress | null;
 }
+
+/** Same lease rules as {@link BackgroundTask}. */
+export type WorkflowRun =
+  | (WorkflowRunBase & { state: "started"; ttl_ms: number })
+  | (WorkflowRunBase & { state: "ended"; ttl_ms?: null });
 
 /** `at` is an absolute RFC 3339 time. */
 export interface Wakeup {

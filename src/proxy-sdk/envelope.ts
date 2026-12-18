@@ -65,18 +65,19 @@ function validateLifecycle(aoe: AoePrimitives): void {
     if (!run) {
       continue;
     }
-    if (typeof run.id !== "string" || run.id.trim() === "") {
+    const id = run.id;
+    if (typeof id !== "string" || id.trim() === "") {
       throw new Error(`${name}: id must not be blank`);
     }
     if (run.state !== "started" && run.state !== "ended") {
-      throw new Error(`${name} ${run.id}: state must be "started" or "ended"`);
+      throw new Error(`${name} ${id}: state must be "started" or "ended"`);
     }
     if (run.state === "ended") {
       if (run.ttl_ms != null) {
-        throw new Error(`${name} ${run.id}: an ended run must omit ttl_ms`);
+        throw new Error(`${name} ${id}: an ended run must omit ttl_ms`);
       }
     } else {
-      validateTtl(run.ttl_ms, `${name} ${run.id}:`);
+      validateTtl(run.ttl_ms, `${name} ${id}:`);
     }
   }
 }
