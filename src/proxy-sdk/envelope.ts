@@ -44,9 +44,9 @@ export function validateLease(lease: LeaseOp): void {
   validateTtl(lease.ttl_ms);
 }
 
-export function validateTtl(ttl: unknown): asserts ttl is number {
+export function validateTtl(ttl: unknown, label = "lease"): asserts ttl is number {
   if (!Number.isInteger(ttl) || (ttl as number) < LEASE_TTL_MIN_MS || (ttl as number) > LEASE_TTL_MAX_MS) {
-    throw new Error(`lease ttl_ms must be an integer in ${LEASE_TTL_MIN_MS}..${LEASE_TTL_MAX_MS}`);
+    throw new Error(`${label} ttl_ms must be an integer in ${LEASE_TTL_MIN_MS}..${LEASE_TTL_MAX_MS}`);
   }
 }
 
@@ -66,17 +66,17 @@ function validateLifecycle(aoe: AoePrimitives): void {
       continue;
     }
     if (typeof run.id !== "string" || run.id.trim() === "") {
-      throw new Error("run id must not be blank");
+      throw new Error(`${name}: id must not be blank`);
     }
     if (run.state !== "started" && run.state !== "ended") {
       throw new Error(`${name} ${run.id}: state must be "started" or "ended"`);
     }
     if (run.state === "ended") {
       if (run.ttl_ms != null) {
-        throw new Error(`${run.id}: an ended run must omit ttl_ms`);
+        throw new Error(`${name} ${run.id}: an ended run must omit ttl_ms`);
       }
     } else {
-      validateTtl(run.ttl_ms);
+      validateTtl(run.ttl_ms, `${name} ${run.id}:`);
     }
   }
 }
