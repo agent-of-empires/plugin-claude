@@ -38,6 +38,20 @@ process.exitCode = await done; // the adapter's exit status, after output is flu
 - `run()` resolves with the adapter's exit status after all output is flushed to the worker. `killGraceMs` bounds both the SIGKILL escalation and the shutdown flush: once the adapter has exited, the worker has `killGraceMs` to drain what is queued. If it stalls longer, the queued output is dropped, the adapter's pipes are destroyed and `run()` rejects with an "output abandoned after killGraceMs" error instead of resolving. A forced pipe close at the deadline (the adapter exited but its stdout stayed open, for example because a subprocess inherited it) also counts as abandoned output and makes `run()` reject.
 - A trailing line without a delimiter is forwarded untouched and nothing is emitted after it.
 
+## passFds
+
+`passFds` (option) lists file descriptors forwarded to the adapter child. Each entry is an open parent fd handed to the child at the same number (the child's `stdio[fd]` is `fd`, gaps are ignored). Entries below 3 are rejected. The claude entrypoint forwards fd 9 only when argv has `--env-file /dev/fd/9`.
+
+## Lifecycle rules
+
+The schema cannot express these, so `emit` rejects them:
+
+- `background_task`, `workflow_run`, `wakeup` and `monitor` must not be set with `ephemeral: true`.
+- `id` must not be blank.
+- `state` must be `started` or `ended`.
+- `started` needs `ttl_ms`, an integer in 1..3600000.
+- `ended` must omit `ttl_ms`.
+
 ## Trace
 
 With env `AOE_ACP_PROXY_TRACE=<path>` (or the `tracePath` option):
