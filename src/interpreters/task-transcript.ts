@@ -8,7 +8,7 @@
 
 import type { TaskOutcome } from "../proxy-sdk/index.js";
 import { isObject } from "../proxy-sdk/envelope.js";
-import { FileTail, Rejected } from "./file-tail.js";
+import { FileTail, LIVE_LOOKBACK_BYTES, Rejected } from "./file-tail.js";
 import type { FileSource } from "./file-source.js";
 
 export interface TaskEnd {
@@ -140,8 +140,8 @@ export interface TaskFollow {
 }
 
 /**
- * Follows the transcript from its start, so a task that already ended (a
- * resumed or replayed one) ends at once. Stops at the first terminal
+ * Follows the transcript from the last 256 KiB (core's live start), where a
+ * task's end is written soon after its launch. Stops at the first terminal
  * notification. As in core, a task start implies the session already ran a tool,
  * so a transcript that cannot be found is not trackable: `onGone` is called
  * once and the tail stops. A lookup that fails (as opposed to finding nothing)
@@ -150,6 +150,7 @@ export interface TaskFollow {
 export function followTask(opts: TaskFollow): FileTail {
   const tail = new FileTail({
     files: opts.files,
+    lookback: LIVE_LOOKBACK_BYTES,
     resolve: async () => {
       // A failed lookup rejects: the tail tries again, and the task is not ended.
       const path = await findSessionTranscript(opts.files, await opts.files.storeRoot(), opts.sessionId);

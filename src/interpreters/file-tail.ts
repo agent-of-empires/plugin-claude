@@ -10,6 +10,8 @@ export const SAFETY_REREAD_MS = 30_000;
 /** How often to look again for a file or directory that does not exist yet. */
 export const NOT_FOUND_RETRY_MS = 2000;
 export const READ_CHUNK_BYTES = 256 * 1024;
+/** A live start reads only this much of the end of the file (core: `LIVE_LOOKBACK_BYTES`). */
+export const LIVE_LOOKBACK_BYTES = 256 * 1024;
 /** A single line longer than this is skipped, not buffered. */
 export const MAX_LINE_BYTES = 16 * 1024 * 1024;
 
@@ -22,6 +24,8 @@ export interface FileTailOptions {
   resolve(): Promise<string | null>;
   /** One complete line. Return true to stop following. */
   onLine(line: Buffer): boolean | void;
+  /** Start this many bytes before the end of the file, skipping the partial first line. Default: read from the start. */
+  lookback?: number;
   /** After a scan that read something. */
   onScanned?(): void;
 }
@@ -43,8 +47,9 @@ export class FileTail {
   constructor(private readonly opts: FileTailOptions) {}
 
   /**
-   * Reads from offset 0, so what was written before the start is seen too. The
-   * first read is deferred, so a caller's own emissions come before any of the tail's.
+   * Reads from offset 0, or from `lookback` bytes before the end of the file, so
+   * what was written before the start is seen too. The first read is deferred,
+   * so a caller's own emissions come before any of the tail's.
    */
   start(): void {
     queueMicrotask(() => void this.poll());
@@ -112,6 +117,15 @@ export class FileTail {
           if (!path) {
             delay = NOT_FOUND_RETRY_MS;
             break;
+          }
+          if (this.opts.lookback !== undefined) {
+            const size = (await this.opts.files.stat(path)) ?? 0;
+            if (this.stopped) {
+              return;
+            }
+            this.offset = Math.max(0, size - this.opts.lookback);
+            // Starting inside the file lands mid-line.
+            this.skipping = this.offset > 0;
           }
           this.path = path;
           try {
