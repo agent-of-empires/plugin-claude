@@ -50,7 +50,14 @@ schema 3).
   execs `node -- proxy.js` so Node does not read `--env-file /dev/fd/9` itself. The
   npm `bin` entry runs `proxy.js` directly and is not safe for sandboxed launches
   on macOS.
-- Measured p95 latency and RSS: pending the first CI bench run (scripts/bench-proxy.mjs prints them to the job summary).
+- Measured added latency per update and RSS (`node scripts/bench-proxy.mjs`, 3 rounds of
+  5000 updates, node 22, difference of the proxied and direct quantiles, CI runners). The
+  target is an added p95 under 2 ms.
+
+  | runner | added p50 | added p95 | added p99 | peak RSS |
+  | --- | --- | --- | --- | --- |
+  | linux/x64 | 0.132 ms | 0.257 ms | 0.595 ms | 60 MB |
+  | darwin/arm64 | 0.153 ms | 0.737 ms | 2.646 ms | 55 MB |
 - Costs of declaring a proxy (core `docs/plugin-api.md`, v1.29.0): an agent row
   that declares a proxy is not probed, so its model and mode catalog stays empty
   until a real session runs; the bundled disk import of Claude conversations is
