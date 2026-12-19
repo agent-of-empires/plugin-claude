@@ -32,7 +32,7 @@ const text = (value: unknown): string | null => (typeof value === "string" && va
 
 const MAX_WAKE_MS = Date.UTC(9999, 11, 31, 23, 59, 59, 999);
 
-const NUMERIC = /^[+-]?(\d+\.?\d*|\.\d+)([eE][+-]?\d+)?$/;
+const NUMERIC = /^[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?$/;
 
 /** `delaySeconds` as a finite, non-negative number of seconds: a number or a numeric string. */
 function delaySeconds(raw: Record<string, unknown>): number | null {

@@ -161,6 +161,15 @@ describe("claude lifecycle interpreter", () => {
       expect(interpret(call("t", "ScheduleWakeup", { delaySeconds: 0 }))).toHaveLength(1);
     });
 
+    it("rejects a long malformed delay in linear time and still accepts every numeric form", () => {
+      const start = performance.now();
+      expect(interpret(call("t", "ScheduleWakeup", { delaySeconds: `${"9".repeat(50000)}x` }))).toEqual([]);
+      expect(performance.now() - start).toBeLessThan(500);
+      for (const delaySeconds of ["600", "1.5", ".5", "1e2", "5."]) {
+        expect(interpret(call(`t${delaySeconds}`, "ScheduleWakeup", { delaySeconds })), delaySeconds).toHaveLength(1);
+      }
+    });
+
     it("takes the title from the initial tool call when the update has none, and arms once per call", () => {
       expect(interpret(call("t1", "ScheduleWakeup", {}))).toEqual([]);
       expect(only(retitled("t1", args)).aoe.wakeup?.at).toBe("2026-12-19T10:10:00.000Z");
