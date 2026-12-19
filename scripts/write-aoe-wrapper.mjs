@@ -1,9 +1,10 @@
+/* global process, console */
 // Generate plugin-relative launchers (claude-worker, claude-proxy) under .aoe-build/node/bin that pin the
 // build-time node binary, so Agent of Empires can launch them without the
 // daemon's PATH deciding which node (or whether any) is found. Run as the last
 // [[runtime.build]] step in aoe-plugin.toml.
 
-import { chmodSync, mkdirSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, renameSync, writeFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 
 function shQuote(value) {
@@ -25,8 +26,12 @@ for (const [name, target] of Object.entries(launchers)) {
   // `--` stops node from scanning the plugin's argv for `--env-file`. Node reads that file
   // at startup even after the script name; on macOS `/dev/fd/9` shares its offset with
   // fd 9, so the proxy's own node would drain the sandbox env file before docker does.
-  writeFileSync(out, `#!/bin/sh\nexec ${shQuote(node)} -- ${shQuote(entrypoint)} "$@"\n`);
-  chmodSync(out, 0o755);
+  // Write to a temp file and rename over the target: parallel test files regenerate this
+  // launcher, and a plain write would truncate it while another process executes it.
+  const tmp = `${out}.${process.pid}.tmp`;
+  writeFileSync(tmp, `#!/bin/sh\nexec ${shQuote(node)} -- ${shQuote(entrypoint)} "$@"\n`);
+  chmodSync(tmp, 0o755);
+  renameSync(tmp, out);
 
   console.log(`wrote ${out}`);
 }
