@@ -25,6 +25,8 @@ interface RunOptions {
   /** Lines written to stdin; stdin ends once a response with this id arrives (or at once without one). */
   input?: string[];
   endOnId?: number;
+  /** Deadline in ms before the child is killed and the run rejects (default 15000). */
+  timeoutMs?: number;
 }
 
 function run(command: string, args: string[], opts: RunOptions = {}): Promise<Result> {
@@ -35,7 +37,17 @@ function run(command: string, args: string[], opts: RunOptions = {}): Promise<Re
     }
     stdio[Number(childFd)] = parentFd;
   }
-  const child = spawn(command, args, { stdio, env: opts.env ?? process.env });
+  // detached: own process group, so the kill below also reaches the node and adapter the launcher spawns.
+  const child = spawn(command, args, { stdio, env: opts.env ?? process.env, detached: true });
+  const killGroup = (): void => {
+    try {
+      process.kill(-child.pid!, "SIGKILL");
+    } catch {
+      // Group already gone, or never started: fall back to the child alone.
+      child.kill("SIGKILL");
+    }
+  };
+  const timeoutMs = opts.timeoutMs ?? 15000;
   const chunks: Buffer[] = [];
   let seen = "";
   const endOnId = opts.endOnId;
@@ -57,10 +69,20 @@ function run(command: string, args: string[], opts: RunOptions = {}): Promise<Re
   if (endOnId === undefined) {
     child.stdin!.end();
   }
-  return new Promise((resolve, reject) => {
-    child.on("error", reject);
-    child.on("close", (code) => resolve({ code, stdout: Buffer.concat(chunks) }));
-  });
+  return new Promise<Result>((resolve, reject) => {
+    const timer = setTimeout(() => {
+      killGroup();
+      reject(new Error(`${command} ${args.join(" ")} timed out after ${timeoutMs} ms`));
+    }, timeoutMs);
+    child.on("error", (err) => {
+      clearTimeout(timer);
+      reject(err);
+    });
+    child.on("close", (code) => {
+      clearTimeout(timer);
+      resolve({ code, stdout: Buffer.concat(chunks) });
+    });
+  }).finally(killGroup);
 }
 
 const lines = (buf: Buffer): string[] =>
