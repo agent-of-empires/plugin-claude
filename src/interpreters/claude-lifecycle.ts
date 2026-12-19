@@ -124,12 +124,8 @@ export function createClaudeLifecycle(tracker: Tracker, now: () => number = Date
           return [];
         }
         // Shown with the monitor badge, as both are off-turn work that reports back later.
-        const started = tracker.open({ sessionId, taskId, toolCallId });
-        if (!started) {
-          return [];
-        }
-        started.aoe.monitor = { description: null };
-        return [started];
+        const started = tracker.open({ sessionId, taskId, toolCallId, monitor: true });
+        return started ? [started] : [];
       }
       case "Workflow": {
         const taskId = text(response.taskId);

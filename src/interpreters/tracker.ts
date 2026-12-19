@@ -17,6 +17,8 @@ export interface TaskLaunch {
   /** The launching tool call: its transcript notification must name it, and every emission rides on it. */
   toolCallId: string;
   workflow?: { runId: string; name: string; transcriptDir: string };
+  /** Arms the monitor badge on the opening `started` emission (not on renewals). */
+  monitor?: boolean;
 }
 
 interface Open {
@@ -71,7 +73,7 @@ export class Tracker {
       this.follow(key, task);
     }
     this.arm(key, task);
-    return this.started(task);
+    return this.started(task, launch.monitor);
   }
 
   /** The `ended` emission of an open task, or null when it is not open (an end needs its start). */
@@ -113,13 +115,14 @@ export class Tracker {
     return total;
   }
 
-  private started(task: Open): Emission {
+  private started(task: Open, monitor = false): Emission {
     const { launch } = task;
     return {
       sessionId: launch.sessionId,
       update: carrier(launch.toolCallId),
       aoe: {
         background_task: { id: launch.taskId, state: "started", ttl_ms: this.ttlMs },
+        ...(monitor && { monitor: { description: null } }),
         ...(launch.workflow && { workflow_run: { id: launch.workflow.runId, state: "started" as const, ttl_ms: this.ttlMs, progress: task.progress } }),
       },
     };
