@@ -36,6 +36,11 @@ schema 3).
   separator. With no adapter command it prints a usage line and exits 2.
 - Env: `AOE_PROXY_LAUNCH_CONFIG` is removed from the adapter's environment.
   Everything else is inherited.
+- Launch config: `AOE_PROXY_LAUNCH_CONFIG` is the path to a JSON file with
+  `store_root`, `container_id` (or null) and `session_id`. The proxy reads it
+  (`src/launch-config.ts`) and hands it to `buildInterpreters`
+  (`src/interpreters.ts`). If the file is unreadable or invalid it warns on stderr
+  and continues without it.
 - Fds: fd 9 is passed to the adapter at the same number only when the adapter
   argv has `--env-file /dev/fd/9` or `--env-file=/dev/fd/9` (the sandbox
   contract). A bare `/dev/fd/9` passes nothing, and no other extra fd is passed.
@@ -51,7 +56,7 @@ schema 3).
   other's files when any of their files overlap, so pick paths where neither the file
   nor its `.client` companion matches another launch's (`trace` and `trace.client` collide). See
   `src/proxy-sdk/README.md`.
-- Measured p95 latency and RSS: not yet measured.
+- Measured p95 latency and RSS: pending the first CI bench run (scripts/bench-proxy.mjs prints them to the job summary).
 - Costs of declaring a proxy (core `docs/plugin-api.md`, v1.30.0): an agent row
   that declares a proxy is not probed, so its model and mode catalog stays empty
   until a real session runs; the bundled disk import of Claude conversations is
@@ -83,11 +88,14 @@ src/
   index.ts             the JSON-RPC worker loop
   rpc.ts               response builders
   proxy.ts             the claude-proxy entrypoint
+  launch-config.ts     reads the AOE_PROXY_LAUNCH_CONFIG file
+  interpreters.ts      buildInterpreters, the seam for the interpreters
   proxy-sdk/           the ACP proxy SDK
 scripts/
   write-aoe-wrapper.mjs generates the plugin-relative launchers
+  bench-proxy.mjs      added latency and peak RSS of claude-proxy (CI parity job)
 test/                  worker-contract and framing tests
-test/e2e/              install smoke against the pinned aoe release (npm run test:e2e)
+test/e2e/              install smoke and proxy-hello lint-stream check against the pinned aoe release (npm run test:e2e)
 tests/aoe-pin.toml     the single core pin (version + rev)
 tests/parity/          parity case list
 tests/manifest/        Rust crate that validates the manifest against a pinned core release
