@@ -126,9 +126,11 @@ export class FileTail {
               if (this.stopped) {
                 return;
               }
-              this.offset = Math.max(0, size - this.opts.lookback);
-              // Starting inside the file lands mid-line.
-              this.skipping = this.offset > 0;
+              // Start one byte early, so the skipped first line is a partial one only
+              // when that byte is not a newline: after a newline the next line is whole.
+              const start = size - this.opts.lookback;
+              this.offset = Math.max(0, start - 1);
+              this.skipping = start > 1;
             }
             this.attached = path;
           }
@@ -175,19 +177,23 @@ export class FileTail {
       this.skipping = false;
     }
     const before = this.offset;
-    while (this.offset < size && !this.stopped) {
-      const chunk = await files.read(path, this.offset, READ_CHUNK_BYTES);
-      if (!chunk || chunk.length === 0) {
-        break;
+    try {
+      while (this.offset < size && !this.stopped) {
+        const chunk = await files.read(path, this.offset, READ_CHUNK_BYTES);
+        if (!chunk || chunk.length === 0) {
+          break;
+        }
+        this.offset += chunk.length;
+        if (this.consume(chunk)) {
+          this.stop();
+          return;
+        }
       }
-      this.offset += chunk.length;
-      if (this.consume(chunk)) {
-        this.stop();
-        return;
+    } finally {
+      // Also after a failed read: the lines of the chunks before it were consumed.
+      if (this.offset > before && !this.stopped) {
+        this.opts.onScanned?.();
       }
-    }
-    if (this.offset > before && !this.stopped) {
-      this.opts.onScanned?.();
     }
   }
 
