@@ -1,6 +1,6 @@
 // Ported from core's src/acp/task_transcript.rs tests.
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { READ_CHUNK_BYTES } from "../../src/interpreters/file-tail";
+import { LIVE_LOOKBACK_BYTES, READ_CHUNK_BYTES } from "../../src/interpreters/file-tail";
 import { findSessionTranscript, followTask, summaryExitCode, terminalNotification, type TaskEnd } from "../../src/interpreters/task-transcript";
 import { FakeFiles, STORE, settle } from "./fakes";
 
@@ -132,28 +132,46 @@ describe("followTask", () => {
   });
   afterEach(() => vi.useRealTimers());
 
-  it("a resumed scan reads the whole transcript, many chunks in (core: a_resumed_tailer_scans_the_whole_transcript)", async () => {
-    files.put(TRANSCRIPT, "x".repeat(READ_CHUNK_BYTES * 3) + "\n" + notificationLine("t-1", "killed"));
+  it("a live start reads only the last 256 KiB, so it finds a notification inside the window (core: LIVE_LOOKBACK_BYTES)", async () => {
+    const filler = ("x".repeat(999) + "\n").repeat(Math.ceil((LIVE_LOOKBACK_BYTES * 3) / 1000));
+    const content = filler + notificationLine("t-1", "killed");
+    files.put(TRANSCRIPT, content);
     follow();
     await settle();
     expect(ended).toEqual([{ status: "killed", exitCode: undefined }]);
+    const read = files.reads.reduce((sum, r) => sum + Math.min(r.length, content.length - r.offset), 0);
+    expect(files.reads[0].offset).toBe(content.length - LIVE_LOOKBACK_BYTES);
+    expect(read).toBeLessThanOrEqual(LIVE_LOOKBACK_BYTES);
     expect(files.listeners.size).toBe(0);
   });
 
-  it("finds a notification straddling a chunk boundary (core: a_notification_straddling_a_chunk_boundary_is_found)", async () => {
-    // The line starts 50 bytes before the boundary and runs past it.
-    files.put(TRANSCRIPT, "x".repeat(READ_CHUNK_BYTES - 51) + "\n" + notificationLine("t-1", "failed", "failed (exit code 2)") + '{"type":"user"}\n');
+  it("a live start does not see a notification written before the window", async () => {
+    files.put(TRANSCRIPT, notificationLine("t-1", "killed") + "x\n".repeat(LIVE_LOOKBACK_BYTES));
     follow();
     await settle();
+    expect(ended).toEqual([]);
+  });
+
+  it("finds a notification straddling a chunk boundary (core: a_notification_straddling_a_chunk_boundary_is_found)", async () => {
+    files.put(TRANSCRIPT, "seed\n");
+    follow();
+    await settle();
+    // The line starts 49 bytes before the first chunk boundary of the next scan and runs past it.
+    files.append(TRANSCRIPT, "x".repeat(READ_CHUNK_BYTES - 50) + "\n" + notificationLine("t-1", "failed", "failed (exit code 2)") + '{"type":"user"}\n');
+    files.fire();
+    await settle(100);
     expect(ended).toEqual([{ status: "failed", exitCode: 2 }]);
     expect(files.reads.length).toBeGreaterThan(1);
     expect(files.reads.at(-1)!.offset).toBeGreaterThanOrEqual(READ_CHUNK_BYTES);
   });
 
   it("stops at the first terminal notification without reading the rest", async () => {
-    files.put(TRANSCRIPT, notificationLine("t-1", "completed") + "x".repeat(READ_CHUNK_BYTES * 2));
+    files.put(TRANSCRIPT, "");
     follow();
     await settle();
+    files.append(TRANSCRIPT, notificationLine("t-1", "completed") + "x".repeat(READ_CHUNK_BYTES * 2));
+    files.fire();
+    await settle(100);
     expect(ended).toHaveLength(1);
     expect(files.reads).toHaveLength(1);
   });
