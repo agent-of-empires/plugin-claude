@@ -21,6 +21,8 @@ export interface FileSource {
   realpath(path: string): Promise<string | null>;
   /** Calls `onChange` when the file may have changed. Returns how to stop. Absent when watching is not possible. */
   watch?(path: string, onChange: () => void): () => void;
+  /** Gives up whatever is in flight. Nothing is read afterwards. */
+  close?(): void;
 }
 
 export interface FsOps {
@@ -100,14 +102,18 @@ export function hostFileSource(storeRoot: string, ops: FsOps = nodeFs): FileSour
   };
 }
 
-export type Runner = (argv: string[]) => Promise<{ code: number; stdout: Buffer }>;
+/** A runner that is given a signal kills what it started when the signal aborts. */
+export type Runner = (argv: string[], signal?: AbortSignal) => Promise<{ code: number; stdout: Buffer }>;
 
 const EXEC_TIMEOUT_MS = 30_000;
 const EXEC_MAX_BUFFER = 2 * 1024 * 1024;
 
-export const execRunner: Runner = (argv) =>
+/** Exec processes a sandbox source runs at once. */
+export const MAX_CONCURRENT_EXECS = 4;
+
+export const execRunner: Runner = (argv, signal) =>
   new Promise((resolve) => {
-    execFile(argv[0], argv.slice(1), { encoding: "buffer", maxBuffer: EXEC_MAX_BUFFER, timeout: EXEC_TIMEOUT_MS }, (err, stdout) => {
+    execFile(argv[0], argv.slice(1), { encoding: "buffer", maxBuffer: EXEC_MAX_BUFFER, timeout: EXEC_TIMEOUT_MS, signal }, (err, stdout) => {
       const code = err ? (typeof err.code === "number" ? err.code : 1) : 0;
       resolve({ code, stdout });
     });
@@ -132,10 +138,37 @@ async function lookup(result: Promise<{ code: number; stdout: Buffer }>): Promis
  */
 export function sandboxFileSource(opts: { runtime: string; containerId: string; run?: Runner; configDir?: string | null }): FileSource {
   const run = opts.run ?? execRunner;
-  const exec = (...cmd: string[]) => run([opts.runtime, "exec", opts.containerId, ...cmd]);
+  const abort = new AbortController();
+  const closed = new Promise<never>((_, reject) => abort.signal.addEventListener("abort", () => reject(new Error("file source closed")), { once: true }));
+  closed.catch(() => undefined);
+  let active = 0;
+  const waiting: Array<() => void> = [];
+  // At most MAX_CONCURRENT_EXECS run at once, first come first served. Closing rejects what is running and what is queued.
+  const exec = async (...cmd: string[]) => {
+    if (active >= MAX_CONCURRENT_EXECS) {
+      await new Promise<void>((resolve) => waiting.push(resolve));
+    } else {
+      active += 1;
+    }
+    try {
+      if (abort.signal.aborted) {
+        throw new Error("file source closed");
+      }
+      return await Promise.race([run([opts.runtime, "exec", opts.containerId, ...cmd], abort.signal), closed]);
+    } finally {
+      // The slot goes straight to the next in line.
+      const next = waiting.shift();
+      if (next) {
+        next();
+      } else {
+        active -= 1;
+      }
+    }
+  };
   let store: Promise<string> | null = null;
   return {
     pollMs: 1000,
+    close: () => abort.abort(),
     storeRoot() {
       if (opts.configDir) {
         return Promise.resolve(opts.configDir);

@@ -2,7 +2,7 @@ import { mkdirSync, mkdtempSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { hostFileSource, sandboxFileSource, type FsOps, type Runner } from "../../src/interpreters/file-source";
+import { hostFileSource, MAX_CONCURRENT_EXECS, sandboxFileSource, type FsOps, type Runner } from "../../src/interpreters/file-source";
 import { claudeStoreRoot, readContainerId } from "../../src/interpreters/launch-config";
 import { FileTail } from "../../src/interpreters/file-tail";
 import { settle } from "./fakes";
@@ -201,6 +201,58 @@ describe("sandboxFileSource", () => {
     const source = sandboxFileSource({ runtime: "docker", containerId: "c1", run, configDir: "/cfg/claude" });
     expect(await source.storeRoot()).toBe("/cfg/claude");
     expect(calls).toEqual([]);
+  });
+
+  describe("bounded and abortable execs", () => {
+    const flush = () => new Promise((resolve) => setImmediate(resolve));
+
+    it("runs at most MAX_CONCURRENT_EXECS at once, in order, and finishes them all", async () => {
+      const gates: Array<() => void> = [];
+      let active = 0;
+      let peak = 0;
+      const started: string[] = [];
+      const run: Runner = (argv) => {
+        started.push(argv[argv.length - 1]);
+        active += 1;
+        peak = Math.max(peak, active);
+        return new Promise((resolve) =>
+          gates.push(() => {
+            active -= 1;
+            resolve({ code: 0, stdout: Buffer.from("1") });
+          }),
+        );
+      };
+      const source = sandboxFileSource({ runtime: "docker", containerId: "c1", run });
+      const results = Array.from({ length: 10 }, (_, i) => source.stat(`/f${i}`));
+      await flush();
+      expect(started).toHaveLength(MAX_CONCURRENT_EXECS);
+      while (gates.length > 0) {
+        gates.shift()!();
+        await flush();
+      }
+      expect(await Promise.all(results)).toEqual(Array(10).fill(1));
+      expect(peak).toBe(MAX_CONCURRENT_EXECS);
+      expect(started).toEqual(Array.from({ length: 10 }, (_, i) => `/f${i}`));
+    });
+
+    it("close rejects what is running and what is queued, and passes the runner a signal", async () => {
+      const signals: Array<AbortSignal | undefined> = [];
+      const run: Runner = (_argv, signal) => {
+        signals.push(signal);
+        return new Promise(() => undefined); // never answers
+      };
+      const source = sandboxFileSource({ runtime: "docker", containerId: "c1", run });
+      const pending = Array.from({ length: MAX_CONCURRENT_EXECS + 2 }, (_, i) => source.stat(`/f${i}`).catch((err: Error) => err));
+      await flush();
+      source.close!();
+      const results = await Promise.all(pending);
+      expect(results.every((r) => r instanceof Error)).toBe(true);
+      expect(signals).toHaveLength(MAX_CONCURRENT_EXECS);
+      expect(signals.every((s) => s?.aborted)).toBe(true);
+      // Nothing runs afterwards.
+      await expect(source.stat("/g")).rejects.toThrow();
+      expect(signals).toHaveLength(MAX_CONCURRENT_EXECS);
+    });
   });
 
   it("execs through the given runtime binary, such as Apple's `container`", async () => {

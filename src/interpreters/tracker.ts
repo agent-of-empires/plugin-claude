@@ -8,6 +8,8 @@ import type { FileSource } from "./file-source.js";
 import { followTask, type TaskEnd } from "./task-transcript.js";
 
 export const TASK_TTL_MS = 60_000;
+/** Open tasks plus runs per tracker. Core's lease bound is 256 and shared, and it drops the integration beyond it. */
+export const MAX_OPEN = 128;
 
 export interface TaskLaunch {
   sessionId: string;
@@ -31,6 +33,9 @@ export interface TrackerOptions {
   ttlMs?: number;
 }
 
+/** A task holds one lease, and its workflow run another. */
+const units = (launch: TaskLaunch) => (launch.workflow ? 2 : 1);
+
 const keyOf = (sessionId: string, taskId: string) => `${sessionId}\0${taskId}`;
 
 /** The update body every lifecycle emission rides on: it changes nothing about the tool call. */
@@ -48,9 +53,9 @@ export class Tracker {
    * Starts holding a task (and its workflow run) open and returns the `started`
    * emission for the caller to emit. Tailers start as a side effect. Opening a
    * task that is open already renews it; a new launch under the same task id
-   * takes it over.
+   * takes it over. Null when the tracker holds `MAX_OPEN` already: the launch is ignored.
    */
-  open(launch: TaskLaunch): Emission {
+  open(launch: TaskLaunch): Emission | null {
     const key = keyOf(launch.sessionId, launch.taskId);
     let task = this.tasks.get(key);
     if (task && task.launch.toolCallId !== launch.toolCallId) {
@@ -58,6 +63,9 @@ export class Tracker {
       task = undefined;
     }
     if (!task) {
+      if (this.load() + units(launch) > MAX_OPEN) {
+        return null;
+      }
       task = { launch, progress: launch.workflow ? { label: launch.workflow.name } : null, timer: null, tails: [] };
       this.tasks.set(key, task);
       this.follow(key, task);
@@ -94,6 +102,15 @@ export class Tracker {
     for (const key of [...this.tasks.keys()]) {
       this.close(key);
     }
+    this.opts.files.close?.();
+  }
+
+  private load(): number {
+    let total = 0;
+    for (const { launch } of this.tasks.values()) {
+      total += units(launch);
+    }
+    return total;
   }
 
   private started(task: Open): Emission {
