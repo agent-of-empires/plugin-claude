@@ -18,6 +18,9 @@ export function readLaunchConfig(env: NodeJS.ProcessEnv): LaunchConfig | null {
   }
   try {
     const raw = JSON.parse(readFileSync(path, "utf8")) as Record<string, unknown> | null;
+    if (raw?.version !== 1) {
+      throw new Error(`unsupported version ${String(raw?.version)}`);
+    }
     const { store_root: storeRoot, container_id: containerId, session_id: sessionId } = raw ?? {};
     if (typeof storeRoot !== "string" || typeof sessionId !== "string" || (containerId !== null && typeof containerId !== "string")) {
       throw new Error("missing or invalid store_root, container_id or session_id");
