@@ -1,6 +1,6 @@
 // The shipped claude-proxy registers no interpreter on Agent or subagent frames: they must
-// reach the host byte for byte, with no `_meta.aoe` added, so core's own Claude parsing
-// yields the same events as without the proxy. Runs the built entrypoint (run `npm run build`
+// reach the host byte for byte (so nothing, including `_meta.aoe`, is added), and core's own
+// Claude parsing yields the same events as without the proxy. Runs the built entrypoint (run `npm run build`
 // first); the `echo` adapter mode pipes stdin to stdout, so no initialize hello is involved.
 import { spawn } from "node:child_process";
 import { existsSync } from "node:fs";
@@ -73,7 +73,7 @@ const RFD = [
   frame("s1", { sessionUpdate: "subagent_update", sessionId: "child-1", state: { state: "idle", stopReason: "end_turn" } }),
 ];
 
-async function relay(raw: string): Promise<{ out: string; frames: Record<string, unknown>[] }> {
+async function relay(raw: string): Promise<string> {
   const child = spawn(process.execPath, [PROXY, process.execPath, ACP_ADAPTER, "echo"], { stdio: ["pipe", "pipe", "inherit"] });
   const chunks: Buffer[] = [];
   child.stdout.on("data", (chunk: Buffer) => chunks.push(chunk));
@@ -83,22 +83,7 @@ async function relay(raw: string): Promise<{ out: string; frames: Record<string,
     child.on("close", resolve);
   });
   expect(code).toBe(0);
-  const out = Buffer.concat(chunks).toString("utf8");
-  const frames = out
-    .split("\n")
-    .filter((l) => l.trim() !== "")
-    .map((l) => JSON.parse(l) as Record<string, unknown>);
-  return { out, frames };
-}
-
-function hasAoeMeta(value: unknown): boolean {
-  if (Array.isArray(value)) {
-    return value.some(hasAoeMeta);
-  }
-  if (value !== null && typeof value === "object") {
-    return Object.entries(value).some(([k, v]) => (k === "_meta" && v !== null && typeof v === "object" && "aoe" in v) || hasAoeMeta(v));
-  }
-  return false;
+  return Buffer.concat(chunks).toString("utf8");
 }
 
 const cases: [string, string[]][] = [
@@ -112,9 +97,7 @@ describe("subagent frames pass through untouched", () => {
     for (const eol of ["\n", "\r\n"]) {
       it(`${name} with ${JSON.stringify(eol)}`, async () => {
         const raw = lines.map((l) => l + eol).join("");
-        const { out, frames } = await relay(raw);
-        expect(out).toBe(raw);
-        expect(hasAoeMeta(frames)).toBe(false);
+        expect(await relay(raw)).toBe(raw);
       });
     }
   }
@@ -122,9 +105,6 @@ describe("subagent frames pass through untouched", () => {
   it("keeps order across a mixed stream", async () => {
     const mixed = [LEGACY_ASYNC[0], RFD[0], RFD[1], METADATA_ONLY[0], RFD[2], LEGACY_ASYNC[1], RFD[3]];
     const raw = mixed.map((l, i) => l + (i % 2 === 0 ? "\n" : "\r\n")).join("");
-    const { out, frames } = await relay(raw);
-    expect(out).toBe(raw);
-    expect(frames.map((f) => JSON.stringify(f))).toEqual(mixed);
-    expect(hasAoeMeta(frames)).toBe(false);
+    expect(await relay(raw)).toBe(raw);
   });
 });
