@@ -11,13 +11,13 @@ export interface FileSource {
   readonly pollMs: number;
   /** The Claude store (`CLAUDE_CONFIG_DIR` or `~/.claude`) as this source sees it. */
   storeRoot(): Promise<string>;
-  /** The first `<dir>/*\/<leaf>` that is a file, or null. */
+  /** The first `<dir>/*\/<leaf>` that is a file, or null when there is none. Rejects when the lookup itself fails. */
   find(dir: string, leaf: string): Promise<string | null>;
-  /** The size of a file, or null when it does not exist. */
+  /** The size of a file, or null when it does not exist. Rejects when the lookup itself fails. */
   stat(path: string): Promise<number | null>;
   /** Up to `length` bytes from `offset`, or null when the file does not exist. */
   read(path: string, offset: number, length: number): Promise<Buffer | null>;
-  /** The canonical path, or null when it does not exist. */
+  /** The canonical path, or null when it does not exist. Rejects when the lookup itself fails. */
   realpath(path: string): Promise<string | null>;
   /** Calls `onChange` when the file may have changed. Returns how to stop. Absent when watching is not possible. */
   watch?(path: string, onChange: () => void): () => void;
@@ -120,7 +120,20 @@ export function containerRuntime(adapterCommand: string): string {
 
 const text = (buf: Buffer) => buf.toString("utf8").replace(/\n$/, "");
 
-/** Reads the store inside a container with `<runtime> exec`. It cannot watch, so it polls. */
+/** The output of a lookup command, which rejects when the command failed. */
+async function lookup(result: Promise<{ code: number; stdout: Buffer }>): Promise<string> {
+  const { code, stdout } = await result;
+  if (code !== 0) {
+    throw new Error(`container lookup failed (exit ${code})`);
+  }
+  return text(stdout);
+}
+
+/**
+ * Reads the store inside a container with `<runtime> exec`. It cannot watch, so it polls.
+ * A lookup script exits 0 with no output when the file is absent, so a non-zero exit
+ * (a timeout, a runtime error) is a failed lookup and rejects.
+ */
 export function sandboxFileSource(opts: { runtime: string; containerId: string; run?: Runner }): FileSource {
   const run = opts.run ?? execRunner;
   const exec = (...cmd: string[]) => run([opts.runtime, "exec", opts.containerId, ...cmd]);
@@ -139,22 +152,26 @@ export function sandboxFileSource(opts: { runtime: string; containerId: string; 
       return store;
     },
     async find(dir, leaf) {
-      const script = 'for d in "$1"/*/; do if [ -f "$d$2" ]; then printf %s "$d$2"; exit 0; fi; done; exit 1';
-      const { code, stdout } = await exec("sh", "-c", script, "sh", dir, leaf);
-      return code === 0 ? text(stdout) : null;
+      const script = 'for d in "$1"/*/; do if [ -f "$d$2" ]; then printf %s "$d$2"; exit 0; fi; done';
+      return (await lookup(exec("sh", "-c", script, "sh", dir, leaf))) || null;
     },
     async stat(path) {
-      const { code, stdout } = await exec("stat", "-c", "%s", "--", path);
-      const size = Number.parseInt(text(stdout), 10);
-      return code === 0 && Number.isFinite(size) ? size : null;
+      const out = await lookup(exec("sh", "-c", '[ -e "$1" ] || exit 0; stat -c %s -- "$1"', "sh", path));
+      if (out === "") {
+        return null;
+      }
+      const size = Number.parseInt(out, 10);
+      if (!Number.isFinite(size)) {
+        throw new Error(`unexpected stat output for ${path}`);
+      }
+      return size;
     },
     async read(path, offset, length) {
       const { code, stdout } = await exec("sh", "-c", 'tail -c +"$1" -- "$2" | head -c "$3"', "sh", String(offset + 1), path, String(length));
       return code === 0 ? stdout : null;
     },
     async realpath(path) {
-      const { code, stdout } = await exec("realpath", "--", path);
-      return code === 0 ? text(stdout) : null;
+      return (await lookup(exec("sh", "-c", '[ -e "$1" ] || exit 0; realpath -- "$1"', "sh", path))) || null;
     },
   };
 }

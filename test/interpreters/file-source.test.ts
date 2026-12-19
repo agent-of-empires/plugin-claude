@@ -73,6 +73,16 @@ describe("hostFileSource", () => {
   });
 });
 
+describe("hostFileSource lookup failures", () => {
+  it("reject on EACCES instead of reporting the file absent", async () => {
+    const eacces = () => Object.assign(new Error("EACCES"), { code: "EACCES" });
+    const { ops } = fakeFs({ "/s/projects/a/x.jsonl": "" });
+    const source = hostFileSource("/s", { ...ops, readdir: async () => Promise.reject(eacces()), stat: async () => Promise.reject(eacces()) });
+    await expect(source.find("/s/projects", "x.jsonl")).rejects.toThrow("EACCES");
+    await expect(source.stat("/s/projects/a/x.jsonl")).rejects.toThrow("EACCES");
+  });
+});
+
 describe("tail resources", () => {
   beforeEach(() => vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] }));
   afterEach(() => vi.useRealTimers());
@@ -134,25 +144,35 @@ describe("sandboxFileSource", () => {
   }
 
   it("runs every command as `<runtime> exec <container> ...`", async () => {
-    const { calls, source } = fake({ stat: { stdout: "42\n" }, realpath: { stdout: "/real/p\n" }, sh: { stdout: "/store/projects/p/s.jsonl" } });
+    const { calls, source } = fake({ sh: { stdout: "42\n" } });
     expect(await source.stat("/f")).toBe(42);
-    expect(await source.realpath("/p")).toBe("/real/p");
-    expect(await source.find("/store/projects", "s.jsonl")).toBe("/store/projects/p/s.jsonl");
-    expect((await source.read("/f", 10, 5))?.toString()).toBe("/store/projects/p/s.jsonl");
+    expect(await source.realpath("/p")).toBe("42");
+    expect(await source.find("/store/projects", "s.jsonl")).toBe("42");
+    expect((await source.read("/f", 10, 5))?.toString()).toBe("42\n");
     for (const argv of calls) {
       expect(argv.slice(0, 3)).toEqual(["podman", "exec", "c1"]);
     }
-    expect(calls[0]).toEqual(["podman", "exec", "c1", "stat", "-c", "%s", "--", "/f"]);
     // The read is a 1-based tail from the offset, bounded by head.
     expect(calls[3].slice(-4)).toEqual(["sh", "11", "/f", "5"]);
   });
 
-  it("maps a failed command to null", async () => {
-    const { source } = fake({ stat: { code: 1 }, realpath: { code: 1 }, sh: { code: 1 } });
+  it("maps an absent file to null (the lookup script exits 0 with no output)", async () => {
+    const { source } = fake({ sh: { stdout: "" } });
     expect(await source.stat("/f")).toBeNull();
     expect(await source.realpath("/f")).toBeNull();
     expect(await source.find("/d", "l")).toBeNull();
-    expect(await source.read("/f", 0, 1)).toBeNull();
+  });
+
+  it("rejects a failed lookup instead of reporting the file absent", async () => {
+    const { source } = fake({ sh: { code: 1 } });
+    await expect(source.stat("/f")).rejects.toThrow();
+    await expect(source.realpath("/f")).rejects.toThrow();
+    await expect(source.find("/d", "l")).rejects.toThrow();
+    await expect(fake({ sh: { stdout: "not a number" } }).source.stat("/f")).rejects.toThrow();
+  });
+
+  it("maps a failed read to null", async () => {
+    expect(await fake({ sh: { code: 1 } }).source.read("/f", 0, 1)).toBeNull();
   });
 
   it("probes the store path once, and again after a failure", async () => {
