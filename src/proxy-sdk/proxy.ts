@@ -362,7 +362,10 @@ export class Proxy {
       if (value.method === "session/update") {
         // Adapter frames never carry proxy primitives: strip any `_meta.aoe` they forge.
         // Interpreters still see the adapter's original frame below.
-        this.adapterCount += 1;
+        // Core counts only notifications that carry an update, so match that.
+        if (value.id == null && sessionUpdateOf(value.params) !== undefined) {
+          this.adapterCount += 1;
+        }
         if (hasAoe(value)) {
           out = this.strip(line);
         }

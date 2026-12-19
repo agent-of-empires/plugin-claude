@@ -121,6 +121,41 @@ describe("anchors", () => {
     expect(aoeOf(frames[1])?.after_adapter_sequence).toBe(1);
   });
 
+  it("counts only adapter updates that core counts: notifications that carry an update", async () => {
+    const file = join(tempDir(), "out.ndjson");
+    const forged = { v: 1, key: "forged", after_adapter_sequence: 7 };
+    const withId = (id: number | string) => ({
+      jsonrpc: "2.0",
+      id,
+      method: "session/update",
+      params: { sessionId: "s1", update: { sessionUpdate: "agent_message_chunk", _meta: { aoe: forged } } },
+    });
+    writeFileSync(
+      file,
+      [
+        JSON.stringify(withId(1)), // a request in core: not counted, still stripped
+        JSON.stringify(withId("a")), // string id: same
+        JSON.stringify({ jsonrpc: "2.0", method: "session/update", params: { sessionId: "s1" } }), // no update
+        JSON.stringify({ jsonrpc: "2.0", method: "session/update", params: ["s1"] }), // positional, no update
+        update("tool_call"), // the only counted frame
+      ].join("\n") + "\n",
+    );
+    const interpreter: Interpreter = ({ value }) => {
+      const kind = (value.params as { update?: { sessionUpdate?: string } } | undefined)?.update?.sessionUpdate;
+      return kind === "tool_call"
+        ? [{ sessionId: "s1", update: { sessionUpdate: "tool_call", toolCallId: "c", title: "T" }, aoe: {} }]
+        : [];
+    };
+    const h = start(["emit", file, "0"], { interpreters: [interpreter] });
+    h.input.end();
+    await h.done;
+    const frames = h.frames();
+    expect(frames).toHaveLength(6);
+    expect(aoeOf(frames[0])).toBeUndefined();
+    expect(aoeOf(frames[1])).toBeUndefined();
+    expect(aoeOf(frames[5])?.after_adapter_sequence).toBe(1);
+  });
+
   it("strips a forged _meta.aoe from an unterminated last line", async () => {
     const file = join(tempDir(), "out.ndjson");
     writeFileSync(file, update("tool_call", { v: 3, key: "forged" }));
