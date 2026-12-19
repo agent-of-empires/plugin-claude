@@ -384,12 +384,24 @@ export class Proxy {
         }
         // Adapter frames never carry proxy primitives: strip any `_meta.aoe` they forge.
         // Interpreters still see the adapter's original frame below.
-        // Core counts only notifications that carry an update, so match that.
-        if (value.id == null && sessionUpdateOf(value.params) !== undefined) {
-          this.adapterCount += 1;
-        }
         if (hasAoe(value)) {
           out = this.strip(line);
+          if (this.failure) {
+            return;
+          }
+        }
+        // Core counts only notifications that carry an update, so decide on the bytes it receives:
+        // a rewritten line can differ from the original (`1e400` becomes `null`).
+        let forwarded: Record<string, unknown> | null = value;
+        if (out !== line) {
+          forwarded = parse(out);
+          if (!forwarded) {
+            this.fail(new Error("stripped adapter session/update is not a JSON object"));
+            return;
+          }
+        }
+        if (forwarded.id == null && sessionUpdateOf(forwarded.params) !== undefined) {
+          this.adapterCount += 1;
         }
       } else if (!("method" in value)) {
         const key = idKey(value.id);

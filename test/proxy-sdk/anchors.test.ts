@@ -156,6 +156,22 @@ describe("anchors", () => {
     expect(aoeOf(frames[5])?.after_adapter_sequence).toBe(1);
   });
 
+  it("counts a frame on the bytes forwarded: an id rewritten from 1e400 to null is a notification", async () => {
+    const file = join(tempDir(), "out.ndjson");
+    // Written literally: JSON.parse reads 1e400 as Infinity, JSON.stringify writes it as null.
+    writeFileSync(
+      file,
+      '{"jsonrpc":"2.0","id":1e400,"method":"session/update","params":{"sessionId":"s","update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"x"},"_meta":{"aoe":{}}}}}\n',
+    );
+    const interpreter: Interpreter = () => [{ sessionId: "s1", update: { sessionUpdate: "tool_call", toolCallId: "c", title: "T" }, aoe: {} }];
+    const h = start(["emit", file, "0"], { interpreters: [interpreter] });
+    h.input.end();
+    await h.done;
+    const frames = h.frames();
+    expect(frames[0]).toMatchObject({ id: null });
+    expect(aoeOf(frames[1])?.after_adapter_sequence).toBe(1);
+  });
+
   it("strips a forged _meta.aoe from an unterminated last line", async () => {
     const file = join(tempDir(), "out.ndjson");
     writeFileSync(file, update("tool_call", { v: 3, key: "forged" }));
