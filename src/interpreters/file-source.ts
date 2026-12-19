@@ -71,7 +71,8 @@ export function hostFileSource(storeRoot: string, ops: FsOps = nodeFs): FileSour
       const names = await orElse(ops.readdir(dir), []);
       for (const name of names.sort()) {
         const candidate = join(dir, name, leaf);
-        const info = await orElse(ops.stat(candidate), null);
+        // Like core's is_file(): any stat error on a candidate means "not here".
+        const info = await ops.stat(candidate).catch(() => null);
         if (info?.isFile()) {
           return candidate;
         }

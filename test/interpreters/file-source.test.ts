@@ -84,6 +84,22 @@ describe("hostFileSource lookup failures", () => {
   });
 });
 
+describe("hostFileSource find with an unreadable sibling", () => {
+  const eacces = () => Object.assign(new Error("EACCES"), { code: "EACCES" });
+
+  it("skips a candidate whose stat fails and finds the next one", async () => {
+    const { ops } = fakeFs({ "/s/projects/a/x.jsonl": "", "/s/projects/b/x.jsonl": "" });
+    const stat: FsOps["stat"] = (path) => (path === "/s/projects/a/x.jsonl" ? Promise.reject(eacces()) : ops.stat(path));
+    expect(await hostFileSource("/s", { ...ops, stat }).find("/s/projects", "x.jsonl")).toBe("/s/projects/b/x.jsonl");
+  });
+
+  it("still rejects when the root listing fails", async () => {
+    const { ops } = fakeFs({ "/s/projects/a/x.jsonl": "" });
+    const source = hostFileSource("/s", { ...ops, readdir: () => Promise.reject(eacces()) });
+    await expect(source.find("/s/projects", "x.jsonl")).rejects.toThrow("EACCES");
+  });
+});
+
 describe("tail resources", () => {
   beforeEach(() => vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] }));
   afterEach(() => vi.useRealTimers());
