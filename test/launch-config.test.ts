@@ -59,4 +59,11 @@ describe("readLaunchConfig", () => {
     expect(readLaunchConfig(env)).toBeNull();
     expect(warn).toHaveBeenCalledTimes(1);
   });
+
+  it("warns and returns null on an unsupported version", () => {
+    const warn = vi.spyOn(console, "error").mockImplementation(() => {});
+    const env = configFile("v2.json", { version: 2, session_id: "s1", container_id: null, store_root: "/store" });
+    expect(readLaunchConfig(env)).toBeNull();
+    expect(warn).toHaveBeenCalledTimes(1);
+  });
 });
