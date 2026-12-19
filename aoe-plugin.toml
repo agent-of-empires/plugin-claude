@@ -10,16 +10,17 @@ name = "Claude Code"
 version = "0.3.0"
 # Manifest schema / host API version. The host rejects a manifest whose
 # api_version it does not support.
-api_version = 46
+api_version = 52
 # Host-app compatibility range (a different axis from api_version). The host
 # refuses install/update outside this range. Requires api_version >= 4.
-aoe_version = ">=1.29.0, <2.0.0"
+aoe_version = ">=1.30.0, <2.0.0"
 description = "Claude Code integration plugin for Agent of Empires"
 
 # Capability grants are prompted at install and pinned to the manifest hash.
 # Declare only what the plugin actually uses. `runtime.worker` is required to run
 # any plugin code at all. `acp.agent.provide` lets the `acp` table below put the
-# claude-proxy in front of the Claude adapter. Add more (net, session.read,
+# claude-proxy in front of the Claude adapter. The launch, hooks and trust data
+# need no extra capability. Add more (net, session.read,
 # notifications, ...) as the plugin grows; see the capability table in the plugin
 # API reference.
 capabilities = ["runtime.worker", "acp.agent.provide"]
@@ -48,13 +49,87 @@ platforms = ["linux", "macos"]
 command = ["node", "scripts/write-aoe-wrapper.mjs"]
 platforms = ["linux", "macos"]
 
-# Claude takeover: an `acp` table on the bundled `claude` tool replaces its built-in
-# ACP agents, and `acp.id` must equal the tool name. The adapter, its env and its
-# compat checks stay with the host's bundled claude-agent-acp, so none are declared
-# here. The proxy command is plugin-relative, written by scripts/write-aoe-wrapper.mjs.
+# Claude tool claim: this entry declares the bundled `claude` terminal tool's launch,
+# hook and trust data (copied from core's offline fallback, assets/agents/claude.toml),
+# and an `acp` table that replaces its built-in ACP agents (`acp.id` must equal the tool
+# name). The adapter, its env and its compat checks stay with the host's bundled
+# claude-agent-acp, so none are declared here. The proxy command is plugin-relative,
+# written by scripts/write-aoe-wrapper.mjs.
 [[agent_integrations]]
 tool = "claude"
 display_name = "Claude Code"
+command = "claude"
+
+[agent_integrations.launch]
+oneshot_flag = "-p"
+model_flag = "--model"
+session_name_flag = "--name"
+oneshot_cheap_model = "haiku"
+instruction_flag = "--append-system-prompt {}"
+install_hint = "npm install -g @anthropic-ai/claude-code"
+send_keys_enter_delay_ms = 150
+ready_markers = ["shift+tab to cycle", "manual mode on", "for shortcuts", "for agents"]
+
+[agent_integrations.launch.yolo]
+kind = "flag"
+flag = "--dangerously-skip-permissions"
+
+[agent_integrations.launch.container_env]
+CLAUDE_CONFIG_DIR = "/root/.claude"
+
+[agent_integrations.trust]
+file = ".claude.json"
+location = "config_dir_or_home"
+config_dir_env_var = "CLAUDE_CONFIG_DIR"
+pointer = "/projects/{path}/hasTrustDialogAccepted"
+value = true
+sandbox = "always"
+
+[agent_integrations.hooks]
+settings_rel_path = ".claude/settings.json"
+config_dir_env_var = "CLAUDE_CONFIG_DIR"
+format = "json_settings"
+
+[[agent_integrations.hooks.events]]
+event = "SessionStart"
+identity_field = "session_id"
+
+[[agent_integrations.hooks.events]]
+event = "PreToolUse"
+status = "running"
+waiting_tools = ["AskUserQuestion"]
+
+[[agent_integrations.hooks.events]]
+event = "PostToolUse"
+matcher = "AskUserQuestion"
+status = "running"
+
+[[agent_integrations.hooks.events]]
+event = "UserPromptSubmit"
+status = "running"
+identity_field = "session_id"
+
+[[agent_integrations.hooks.events]]
+event = "Stop"
+status = "idle"
+
+[[agent_integrations.hooks.events]]
+event = "StopFailure"
+status = "idle"
+
+[[agent_integrations.hooks.events]]
+event = "Notification"
+matcher = "permission_prompt|elicitation_dialog|agent_needs_input"
+status = "waiting"
+
+[[agent_integrations.hooks.events]]
+event = "Notification"
+matcher = "idle_prompt|agent_completed"
+status = "idle"
+
+[[agent_integrations.hooks.events]]
+event = "ElicitationResult"
+status = "running"
 
 [agent_integrations.acp]
 id = "claude"
