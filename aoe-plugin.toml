@@ -56,6 +56,10 @@ platforms = ["linux", "macos"]
 # name). The adapter, its env and its compat checks stay with the host's bundled
 # claude-agent-acp, so none are declared here. The proxy command is plugin-relative,
 # written by scripts/write-aoe-wrapper.mjs.
+# Interim cost: while this plugin claims the terminal tool, new claude sessions get no
+# --resume/--session-id and no conversation id capture (not declarable at API 52; tracked
+# in #3 and core #5313/#5314), and no sandbox mounts (tracked in #4). Do not feature or
+# release the plugin before those land.
 [[agent_integrations]]
 tool = "claude"
 display_name = "Claude Code"

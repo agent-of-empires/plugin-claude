@@ -51,6 +51,10 @@ schema 3).
   that declares a proxy is not probed, so its model and mode catalog stays empty
   until a real session runs; the bundled disk import of Claude conversations is
   not offered; and `aoe session import --structured` refuses it.
+- Interim cost of claiming the terminal tool: new claude sessions get no
+  `--resume`/`--session-id` and no conversation id capture (the plugin cannot declare
+  them at API 52; tracked in #3 and core #5313/#5314), and no sandbox mounts (tracked
+  in #4). Do not feature or release the plugin before those land.
 
 ## Layout
 
