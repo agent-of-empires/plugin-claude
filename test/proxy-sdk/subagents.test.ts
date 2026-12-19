@@ -1,0 +1,107 @@
+// The proxy registers no interpreter on Agent or subagent frames: they must reach
+// the host byte for byte, with no `_meta.aoe` added, so core's own Claude parsing
+// yields the same events as without the proxy.
+import { describe, expect, it } from "vitest";
+import { start } from "./harness";
+
+const frame = (sessionId: string, update: Record<string, unknown>): string =>
+  JSON.stringify({ jsonrpc: "2.0", method: "session/update", params: { sessionId, update } });
+
+// Core acp-worker/test-shim/shim.mjs ASYNC_AGENT_ORPHAN (legacy async launch).
+const LEGACY_ASYNC = [
+  frame("s1", {
+    sessionUpdate: "tool_call",
+    toolCallId: "toolu_async_1",
+    title: "Agent",
+    kind: "think",
+    status: "pending",
+    rawInput: { description: "async test", prompt: "do the thing" },
+  }),
+  frame("s1", {
+    sessionUpdate: "tool_call_update",
+    toolCallId: "toolu_async_1",
+    status: "completed",
+    content: [{ type: "content", content: { type: "text", text: "Async agent launched successfully.\nagentId: async-test-1 (internal ID)" } }],
+  }),
+];
+
+// Core update_events.rs fixture: metadata-only update carrying _meta.claudeCode.toolResponse.
+const METADATA_ONLY = [
+  frame("s1", {
+    sessionUpdate: "tool_call_update",
+    toolCallId: "toolu_meta_1",
+    _meta: {
+      claudeCode: {
+        toolName: "Agent",
+        toolResponse: {
+          agentId: "a6654829ea0a19032",
+          description: "grep tmux mentions repo-wide",
+          prompt: "Grep the repo for tmux.",
+          outputFile: "/tmp/x/tasks/a6654829ea0a19032.output",
+          status: "async_launched",
+        },
+      },
+    },
+  }),
+];
+
+// ACP subagents RFD shapes as core consumes them: subagent_update, a frame addressed
+// to the child session, and an Agent tool_call with rawInput.run_in_background.
+const RFD = [
+  frame("s1", {
+    sessionUpdate: "tool_call",
+    toolCallId: "toolu_rfd_1",
+    title: "Agent",
+    kind: "think",
+    status: "pending",
+    rawInput: { description: "bg", prompt: "work", run_in_background: true },
+  }),
+  frame("s1", { sessionUpdate: "subagent_update", subagentSessionId: "child-1", toolCallId: "toolu_rfd_1", state: "running" }),
+  frame("child-1", { sessionUpdate: "agent_message_chunk", content: { type: "text", text: "working" } }),
+  frame("s1", { sessionUpdate: "subagent_update", subagentSessionId: "child-1", toolCallId: "toolu_rfd_1", state: "completed" }),
+];
+
+async function relay(raw: string): Promise<{ out: string; frames: Record<string, unknown>[] }> {
+  const h = start(["echo"]);
+  h.input.end(raw);
+  expect(await h.done).toBe(0);
+  return { out: h.output().toString("utf8"), frames: h.frames() };
+}
+
+function hasAoeMeta(value: unknown): boolean {
+  if (Array.isArray(value)) {
+    return value.some(hasAoeMeta);
+  }
+  if (value !== null && typeof value === "object") {
+    return Object.entries(value).some(([k, v]) => (k === "_meta" && v !== null && typeof v === "object" && "aoe" in v) || hasAoeMeta(v));
+  }
+  return false;
+}
+
+const cases: [string, string[]][] = [
+  ["legacy async launch", LEGACY_ASYNC],
+  ["metadata-only claudeCode update", METADATA_ONLY],
+  ["RFD subagent frames", RFD],
+];
+
+describe("subagent frames pass through untouched", () => {
+  for (const [name, lines] of cases) {
+    for (const eol of ["\n", "\r\n"]) {
+      it(`${name} with ${JSON.stringify(eol)}`, async () => {
+        const raw = lines.map((l) => l + eol).join("");
+        const { out, frames } = await relay(raw);
+        expect(out).toBe(raw);
+        expect(hasAoeMeta(frames)).toBe(false);
+      });
+    }
+  }
+
+  it("keeps order across a mixed stream", async () => {
+    const mixed = [LEGACY_ASYNC[0], RFD[0], RFD[1], METADATA_ONLY[0], RFD[2], LEGACY_ASYNC[1], RFD[3]];
+    const raw = mixed.map((l, i) => l + (i % 2 === 0 ? "\n" : "\r\n")).join("");
+    const { out, frames } = await relay(raw);
+    expect(out).toBe(raw);
+    expect(frames.map((f) => JSON.stringify(f))).toEqual(mixed);
+    expect(hasAoeMeta(frames)).toBe(false);
+  });
+});
