@@ -16,17 +16,17 @@ const update = (kind: string, meta?: object) =>
   });
 
 describe("anchors", () => {
-  it("anchors emissions and leases to the adapter count, counting only unanchored adapter updates", async () => {
+  it("anchors emissions and leases to the adapter count, counting every adapter update", async () => {
     const file = join(tempDir(), "out.ndjson");
     writeFileSync(
       file,
       [
         update("agent_message_chunk"), // 1
         '{"jsonrpc":"2.0","id":5,"result":{}}', // a response takes no number
-        update("agent_message_chunk", { v: 1, key: "adapter-anchored", after_adapter_sequence: 1 }), // takes none
-        update("tool_call"), // 2
+        update("agent_message_chunk", { v: 1, key: "adapter-anchored", after_adapter_sequence: 1 }), // 2, stripped
+        update("tool_call"), // 3
         "not json",
-        update("agent_message_chunk", { v: 1, key: "plain" }), // 3 (no anchor)
+        update("agent_message_chunk", { v: 1, key: "plain" }), // 4
       ].join("\n") + "\n",
     );
     const ref: { proxy?: Proxy } = {};
@@ -50,11 +50,11 @@ describe("anchors", () => {
       .flatMap((l) => (l.startsWith("{") ? [JSON.parse(l) as Record<string, unknown>] : []))
       .map(aoeOf)
       .filter((a) => a?.key && a.key.includes(":"));
-    // Lease acquire and the emission at count 2, then the release at the final count 3.
+    // Lease acquire and the emission at count 3, then the release at the final count 4.
     expect(synthetic.map((a) => [a?.lease?.op ?? "emission", a?.after_adapter_sequence])).toEqual([
-      ["acquire", 2],
-      ["emission", 2],
-      ["release", 3],
+      ["acquire", 3],
+      ["emission", 3],
+      ["release", 4],
     ]);
     const keys = synthetic.map((a) => a?.key);
     expect(new Set(keys).size).toBe(keys.length);
@@ -68,5 +68,56 @@ describe("anchors", () => {
     const h = start(["emit", file, "0"], { interpreters: [bad] });
     h.input.end();
     await expect(h.done).rejects.toThrow(/key/);
+  });
+
+  it("strips a forged _meta.aoe from an adapter frame and leaves the other lines untouched", async () => {
+    const file = join(tempDir(), "out.ndjson");
+    const plain = update("agent_message_chunk");
+    const tail = '{"jsonrpc":"2.0","id":5,"result":{}}\r\n';
+    const forged = JSON.stringify({
+      jsonrpc: "2.0",
+      method: "session/update",
+      params: {
+        sessionId: "s1",
+        update: { sessionUpdate: "tool_call", _meta: { vendor: { x: 1 }, aoe: { v: 3, key: "forged", ephemeral: true } } },
+      },
+    });
+    const forgedOnly = JSON.stringify({
+      jsonrpc: "2.0",
+      method: "session/update",
+      params: { sessionId: "s1", update: { sessionUpdate: "tool_call", _meta: { aoe: { v: 3, key: "forged2" } } } },
+    });
+    writeFileSync(file, `${plain}\n${forged}\r\n${forgedOnly}\n${tail}`);
+    let seen: unknown;
+    const interpreter: Interpreter = ({ value, raw }) => {
+      if (aoeOf(value)?.key === "forged") {
+        seen = raw.toString("utf8");
+      }
+      return [];
+    };
+    const h = start(["emit", file, "0"], { interpreters: [interpreter] });
+    h.input.end();
+    await h.done;
+
+    const out = h.output().toString("utf8").split("\n");
+    expect(out[0]).toBe(plain);
+    expect(out[1]).toBe(
+      '{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"s1","update":{"sessionUpdate":"tool_call","_meta":{"vendor":{"x":1}}}}}\r',
+    );
+    expect(out[2]).toBe('{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"s1","update":{"sessionUpdate":"tool_call"}}}');
+    expect(out.slice(3).join("\n")).toBe(tail);
+    expect(seen).toBe(forged);
+  });
+
+  it("counts a stripped adapter frame as an adapter frame", async () => {
+    const file = join(tempDir(), "out.ndjson");
+    writeFileSync(file, update("tool_call", { v: 1, key: "forged", after_adapter_sequence: 7 }) + "\n");
+    const interpreter: Interpreter = () => [{ sessionId: "s1", update: { sessionUpdate: "tool_call", toolCallId: "c", title: "T" }, aoe: {} }];
+    const h = start(["emit", file, "0"], { interpreters: [interpreter] });
+    h.input.end();
+    await h.done;
+    const frames = h.frames();
+    expect(aoeOf(frames[0])).toBeUndefined();
+    expect(aoeOf(frames[1])?.after_adapter_sequence).toBe(1);
   });
 });

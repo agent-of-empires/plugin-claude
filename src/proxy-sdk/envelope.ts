@@ -122,13 +122,30 @@ export function buildFrame(emission: Emission, key: string, anchor: number): Buf
   return Buffer.from(JSON.stringify(frame) + "\n");
 }
 
-/** True when an agent frame carries `after_adapter_sequence`, so it takes no adapter number. */
-export function isAnchored(frame: Record<string, unknown>): boolean {
-  const params = frame.params;
-  const update = isObject(params) ? params.update : undefined;
+/**
+ * Removes `params.update._meta.aoe` from a session/update line, so an adapter cannot
+ * forge primitives that core trusts as proxy-validated. Keeps the line's delimiter and
+ * every other key; drops `_meta` when it ends up empty. Returns the line untouched when
+ * there is nothing to strip.
+ */
+export function stripAdapterAoe(line: Buffer): Buffer {
+  const { body, delimiter } = splitDelimiter(line);
+  let value: unknown;
+  try {
+    value = JSON.parse(body.toString("utf8"));
+  } catch {
+    return line;
+  }
+  const update = isObject(value) && isObject(value.params) ? value.params.update : undefined;
   const meta = isObject(update) ? update._meta : undefined;
-  const aoe = isObject(meta) ? meta.aoe : undefined;
-  return isObject(aoe) && aoe.after_adapter_sequence != null;
+  if (!isObject(update) || !isObject(meta) || !("aoe" in meta)) {
+    return line;
+  }
+  delete meta.aoe;
+  if (Object.keys(meta).length === 0) {
+    delete update._meta;
+  }
+  return Buffer.concat([Buffer.from(JSON.stringify(value)), delimiter]);
 }
 
 /** Type-sensitive id key: 1 and "1" differ. */

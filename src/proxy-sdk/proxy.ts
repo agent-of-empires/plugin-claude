@@ -5,7 +5,7 @@
 import { spawn, type ChildProcessByStdio } from "node:child_process";
 import type { Readable, Writable } from "node:stream";
 import { constants } from "node:os";
-import { KeyGenerator, buildFrame, idKey, injectHello, isAnchored, isObject } from "./envelope.js";
+import { KeyGenerator, buildFrame, idKey, injectHello, isObject, stripAdapterAoe } from "./envelope.js";
 import { LeaseManager } from "./leases.js";
 import { LineSplitter, splitDelimiter } from "./lines.js";
 import { TRACE_ENV, openTrace, type Trace } from "./trace.js";
@@ -343,9 +343,10 @@ export class Proxy {
     let out = line;
     if (value) {
       if (value.method === "session/update") {
-        if (!isAnchored(value)) {
-          this.adapterCount += 1;
-        }
+        // Adapter frames never carry proxy primitives: strip any `_meta.aoe` they forge.
+        // Interpreters still see the adapter's original frame below.
+        this.adapterCount += 1;
+        out = stripAdapterAoe(line);
       } else if (!("method" in value)) {
         const key = idKey(value.id);
         if (key && this.pendingInitialize.delete(key) && isObject(value.result) && !("error" in value)) {

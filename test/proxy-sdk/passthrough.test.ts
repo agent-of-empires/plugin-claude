@@ -26,7 +26,7 @@ function randomInput(rand: () => number): Buffer {
         break;
       case "anchored":
         body = Buffer.from(
-          `{"method":"session/update","params":{"update":{"_meta":{"aoe":{"v":1,"key":"k${i}","after_adapter_sequence":1}}}}}`,
+          `{"method":"session/update","params":{"update":{"_meta":{"vendor":{"v":1,"key":"k${i}","after_adapter_sequence":1}}}}}`,
         );
         break;
       case "array":
