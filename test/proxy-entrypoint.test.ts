@@ -3,7 +3,7 @@ import { execFileSync, spawn } from "node:child_process";
 import { chmodSync, closeSync, existsSync, mkdirSync, mkdtempSync, openSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
 const PROXY = fileURLToPath(new URL("../.aoe-build/dist/proxy.js", import.meta.url));
@@ -12,6 +12,7 @@ const LAUNCHER = join(ROOT, ".aoe-build/node/bin/claude-proxy");
 const SHIM = fileURLToPath(new URL("./fixtures/shim.mjs", import.meta.url));
 const PROBE = fileURLToPath(new URL("./fixtures/probe.mjs", import.meta.url));
 const LIFECYCLE = fileURLToPath(new URL("./fixtures/lifecycle-adapter.mjs", import.meta.url));
+const DISPOSE_SPY = fileURLToPath(new URL("./fixtures/dispose-spy.mjs", import.meta.url));
 const ACP_ADAPTER = fileURLToPath(new URL("./proxy-sdk/fixtures/adapter.mjs", import.meta.url));
 
 interface Result {
@@ -187,5 +188,42 @@ describe("claude-proxy", () => {
     await run(process.execPath, [PROXY, runtime, "adapter"], { env, input: [JSON.stringify(prompt)], endOnId: 3 });
     const first = JSON.parse(readFileSync(log, "utf8").split("\n")[0]);
     expect(first.slice(0, 2)).toEqual(["exec", "c-123"]);
+  });
+
+  describe("interpreters", () => {
+    const parse = (out: Result) => lines(out.stdout).map((l) => JSON.parse(l) as { params?: { sessionId?: string; update?: { toolCallId?: string; _meta?: { aoe?: { background_task?: { id: string; state: string } } } } } });
+    const tasks = (out: Result) => parse(out).filter((f) => f.params?.update?._meta?.aoe?.background_task);
+    /** An empty Claude store, so a launched task finds no transcript. */
+    const envFor = (extra: NodeJS.ProcessEnv = {}) => ({ ...process.env, AOE_CLAUDE_INTERPRETERS: undefined, CLAUDE_CONFIG_DIR: mkdtempSync(join(dir, "store-")), ...extra });
+
+    it("changes nothing without the flag", async () => {
+      const runtime = fakeRuntime("docker");
+      const direct = await run(runtime, ["adapter"], { env: envFor(), input: [JSON.stringify(prompt)], endOnId: 3 });
+      const proxied = await run(process.execPath, [PROXY, runtime, "adapter"], { env: envFor(), input: [JSON.stringify(prompt)], endOnId: 3 });
+      expect(tasks(proxied)).toEqual([]);
+      expect(lines(proxied.stdout)).toEqual(lines(direct.stdout));
+    });
+
+    it("with the flag, a Bash background task adds a started frame and relays the rest unchanged", async () => {
+      const runtime = fakeRuntime("docker");
+      const direct = await run(runtime, ["adapter"], { env: envFor(), input: [JSON.stringify(prompt)], endOnId: 3 });
+      const proxied = await run(process.execPath, [PROXY, runtime, "adapter"], { env: envFor({ AOE_CLAUDE_INTERPRETERS: "1" }), input: [JSON.stringify(prompt)], endOnId: 3 });
+      const started = tasks(proxied).filter((f) => f.params?.update?._meta?.aoe?.background_task?.state === "started");
+      expect(started).toHaveLength(1);
+      expect(started[0].params).toMatchObject({ sessionId: "s1", update: { toolCallId: "tc-live", _meta: { aoe: { background_task: { id: "bg-tc-live" } } } } });
+      const relayed = lines(proxied.stdout).filter((l) => !JSON.parse(l).params?.update?._meta?.aoe);
+      expect(relayed).toEqual(lines(direct.stdout));
+    });
+
+    it("disposes the tracker when the adapter exits, with the flag only", async () => {
+      const runtime = fakeRuntime("docker");
+      const argv = ["--import", pathToFileURL(DISPOSE_SPY).href, PROXY, runtime, "adapter"];
+      for (const [flag, want] of [["1", "disposed\n"], [undefined, ""]] as const) {
+        const log = join(dir, `dispose-${flag ?? "off"}.log`);
+        const out = await run(process.execPath, argv, { env: envFor({ AOE_CLAUDE_INTERPRETERS: flag, DISPOSE_LOG: log }), input: [JSON.stringify(prompt)], endOnId: 3 });
+        expect(out.code).toBe(0);
+        expect(existsSync(log) ? readFileSync(log, "utf8") : "").toBe(want);
+      }
+    });
   });
 });

@@ -31,8 +31,16 @@ if (!command) {
   const containerId = interpretersOn ? readContainerId(process.env) : null;
   const env = { ...process.env };
   delete env[LAUNCH_CONFIG_ENV];
-  // The interpreters need the proxy's emit, which exists only after the proxy: they are added to this list below.
+  // The tracker emits through the proxy, which is built after it: `proxy` is only read once a task runs.
   const interpreters: Interpreter[] = [];
+  let tracker: Tracker | null = null;
+  if (interpretersOn) {
+    const files = containerId
+      ? sandboxFileSource({ runtime: command, containerId })
+      : hostFileSource(claudeStoreRoot(process.env, process.cwd()));
+    tracker = new Tracker({ files, emit: (emission) => proxy.emit(emission) });
+    interpreters.push(createClaudeLifecycle(tracker));
+  }
   const proxy = createProxy({
     pluginId: PLUGIN_ID,
     command,
@@ -43,14 +51,6 @@ if (!command) {
     // through at the same number, and only then. Node holds its own fds 3..10 on macOS.
     passFds,
   });
-  let tracker: Tracker | null = null;
-  if (interpretersOn) {
-    const files = containerId
-      ? sandboxFileSource({ runtime: command, containerId })
-      : hostFileSource(claudeStoreRoot(process.env, process.cwd()));
-    tracker = new Tracker({ files, emit: (emission) => proxy.emit(emission) });
-    interpreters.push(createClaudeLifecycle(tracker));
-  }
   try {
     process.exitCode = await proxy.run();
   } catch (err) {
