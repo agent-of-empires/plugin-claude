@@ -52,10 +52,13 @@ export function validateTtl(ttl: unknown, label = "lease"): asserts ttl is numbe
 
 /**
  * No stricter than core's `Timestamp::parse_rfc3339` (aoe-daemon-client/src/time.rs): any
- * offset, `Z` or `z`, a colon-less offset such as `+0130`, `t` or a space for `T`, 1 to 9
- * fraction digits, and signed or extended years. Impossible dates are left to core.
+ * offset, `Z` or `z`, a colon-less offset such as `+0130`, a signed year of any digit
+ * count (core parses it with `i32::from_str`), any single character between date and
+ * time (the `time` crate's Rfc3339 parser skips it without checking), and any number of
+ * fraction digits (the `time` crate ignores those past the ninth). Impossible dates are
+ * left to core.
  */
-const WAKEUP_AT = /^[+-]?\d{4,}-\d{2}-\d{2}[Tt ]\d{2}:\d{2}:\d{2}(\.\d{1,9})?([Zz]|[+-]\d{2}:?\d{2})$/;
+const WAKEUP_AT = /^(?:[+-]\d+|\d{4})-\d{2}-\d{2}[\s\S]\d{2}:\d{2}:\d{2}(\.\d+)?([Zz]|[+-]\d{2}:?\d{2})$/;
 
 const LIFECYCLE_PRIMITIVES = ["background_task", "workflow_run", "wakeup", "monitor"] as const;
 

@@ -51,7 +51,7 @@ The schema cannot express these, so `emit` rejects them:
 - `state` must be `started` or `ended`.
 - `started` needs `ttl_ms`, an integer in 1..3600000.
 - `ended` must omit `ttl_ms`.
-- `wakeup.at` must be an RFC 3339 timestamp with an offset (checked no stricter than core).
+- `wakeup.at` must be an RFC 3339 timestamp with an offset (checked no stricter than core, so a year with a sign and any digit count, any separator character and any number of fraction digits also pass).
 
 ## Trace
 
