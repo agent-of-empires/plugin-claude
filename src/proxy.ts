@@ -8,7 +8,7 @@ import { createClaudeLifecycle } from "./interpreters/claude-lifecycle.js";
 import { hostFileSource, sandboxFileSource } from "./interpreters/file-source.js";
 import { claudeStoreRoot, LAUNCH_CONFIG_ENV, readContainerId } from "./interpreters/launch-config.js";
 import { LoadWindow, sniffLines } from "./interpreters/load-window.js";
-import { claudeConfigDirFromArgs } from "./interpreters/sandbox-env.js";
+import { claudeStoreFromArgs } from "./interpreters/sandbox-env.js";
 import { Tracker } from "./interpreters/tracker.js";
 import { sandboxFds } from "./proxy-fds.js";
 import { createProxy, type Interpreter } from "./proxy-sdk/index.js";
@@ -39,7 +39,7 @@ if (!command) {
   if (interpretersOn) {
     const files = containerId
       ? // Read the env args now: the adapter is not running yet, so the env file's fd is still unread.
-        sandboxFileSource({ runtime: command, containerId, configDir: claudeConfigDirFromArgs(args, containerId) })
+        sandboxFileSource({ runtime: command, containerId, configDir: claudeStoreFromArgs(args, containerId) })
       : hostFileSource(claudeStoreRoot(process.env, process.cwd()));
     tracker = new Tracker({ files, emit: (emission) => proxy.emit(emission) });
     // A session/load makes the adapter replay old tool calls, which must not start anything. This

@@ -1,11 +1,14 @@
 // The sandbox env that core hands the adapter only through its `docker exec` argv:
 // `-e KEY=VAL`, `-e KEY` (the value comes from the runner's env, which this proxy
 // inherits) and `--env-file PATH` (core uses `/dev/fd/9`). A probe inside the
-// container cannot see them, so the Claude store is resolved from the argv first.
+// container cannot see them, so the Claude store (and the `-w` that anchors a relative one) is resolved from the argv first.
 
 import * as fs from "node:fs";
+import { posix } from "node:path";
 
-const KEY = "CLAUDE_CONFIG_DIR";
+const CONFIG_DIR = "CLAUDE_CONFIG_DIR";
+const HOME = "HOME";
+const KEYS = [CONFIG_DIR, HOME];
 const FD_PATH = /^\/dev\/fd\/(\d+)$/;
 const MAX_ENV_FILE_BYTES = 1024 * 1024;
 
@@ -41,31 +44,35 @@ export function readEnvFile(path: string): string | null {
 }
 
 /**
- * `CLAUDE_CONFIG_DIR` as the exec's own env args set it, or null when they do not.
- * Scans the args before the container id; the last setting wins, as in the runtime.
+ * The Claude store the adapter sees, from the exec's own args, or null when they do not
+ * say (the in-container probe answers then). `CLAUDE_CONFIG_DIR` wins, resolved against
+ * the exec's `-w` when relative; else `$HOME/.claude`. Scans the args before the
+ * container id; the last setting wins, as in the runtime.
  */
-export function claudeConfigDirFromArgs(
+export function claudeStoreFromArgs(
   args: string[],
   containerId: string,
   env: NodeJS.ProcessEnv = process.env,
   read: (path: string) => string | null = readEnvFile,
 ): string | null {
-  let found: string | undefined;
+  const found: Record<string, string | undefined> = {};
+  let workdir: string | undefined;
   const fromEnv = (entry: string) => {
     const eq = entry.indexOf("=");
     if (eq < 0) {
       // Only a name: the value is the runner's.
-      if (entry === KEY && env[KEY] !== undefined) {
-        found = env[KEY];
+      if (KEYS.includes(entry) && env[entry] !== undefined) {
+        found[entry] = env[entry];
       }
-    } else if (entry.slice(0, eq) === KEY) {
-      found = entry.slice(eq + 1);
+    } else if (KEYS.includes(entry.slice(0, eq))) {
+      found[entry.slice(0, eq)] = entry.slice(eq + 1);
     }
   };
   const fromFile = (path: string) => {
     for (const line of read(path)?.split("\n") ?? []) {
-      if (line.startsWith(`${KEY}=`)) {
-        found = line.slice(KEY.length + 1).replace(/\r$/, "");
+      const eq = line.indexOf("=");
+      if (eq > 0 && KEYS.includes(line.slice(0, eq))) {
+        found[line.slice(0, eq)] = line.slice(eq + 1).replace(/\r$/, "");
       }
     }
   };
@@ -74,6 +81,11 @@ export function claudeConfigDirFromArgs(
     if ((arg === "-e" || arg === "--env") && i + 1 < args.length) {
       i += 1;
       fromEnv(args[i]);
+    } else if ((arg === "-w" || arg === "--workdir") && i + 1 < args.length) {
+      i += 1;
+      workdir = args[i];
+    } else if (arg.startsWith("--workdir=")) {
+      workdir = arg.slice("--workdir=".length);
     } else if (arg === "--env-file" && i + 1 < args.length) {
       i += 1;
       fromFile(args[i]);
@@ -82,5 +94,13 @@ export function claudeConfigDirFromArgs(
     }
   }
   // The shell's `${VAR:-default}` treats an empty value as unset too.
-  return found || null;
+  const configDir = found[CONFIG_DIR];
+  if (configDir) {
+    if (posix.isAbsolute(configDir)) {
+      return configDir;
+    }
+    return workdir && posix.isAbsolute(workdir) ? posix.resolve(workdir, configDir) : null;
+  }
+  const home = found[HOME];
+  return home && posix.isAbsolute(home) ? posix.join(home, ".claude") : null;
 }
