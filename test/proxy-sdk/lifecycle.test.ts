@@ -107,6 +107,36 @@ describe("child lifecycle", () => {
     });
   });
 
+  describe("when an adapter session/update has a non-object update", () => {
+    // serde decodes the sequence form and reads `_meta.aoe` from its 4th element; the strip cannot.
+    const seq = '["agent_message_chunk",{"type":"text","text":"x"},null,{"aoe":{"v":3,"key":"x"}}]';
+    const frame = (params: string) => `{"jsonrpc":"2.0","method":"session/update","params":${params}}`;
+
+    it.each([
+      ["object params", frame(`{"sessionId":"s","update":${seq}}`)],
+      ["positional params", frame(`["s",${seq}]`)],
+    ])("rejects run() and forwards nothing from %s", async (_name, line) => {
+      const file = join(tempDir(), "out.ndjson");
+      writeFileSync(file, `{"ok":1}\n${line}\n{"after":1}\n`);
+      const h = start(["emit", file, "0"]);
+      h.input.end();
+      await expect(h.done).rejects.toThrow(/update is not an object/);
+      expect(h.output().toString("utf8")).not.toContain("aoe");
+      expect(h.output().toString("utf8")).not.toContain("after");
+    });
+
+    it("still forwards an object update and a null update", async () => {
+      const file = join(tempDir(), "out.ndjson");
+      const object = frame('{"sessionId":"s","update":{"sessionUpdate":"agent_message_chunk"}}');
+      const nul = frame('{"sessionId":"s","update":null}');
+      writeFileSync(file, `${object}\n${nul}\n`);
+      const h = start(["emit", file, "0"]);
+      h.input.end();
+      await h.done;
+      expect(h.lines()).toEqual([object, nul]);
+    });
+  });
+
   it("rejects acquire after run() has resolved", async () => {
     const h = start(["eof"]);
     h.input.end();

@@ -360,6 +360,13 @@ export class Proxy {
     let out = line;
     if (value) {
       if (value.method === "session/update") {
+        // Core's serde also decodes a sequence-form update, whose 4th element is `_meta`, and
+        // the strip only reads an object update, so fail the run rather than forward it.
+        const upd = sessionUpdateOf(value.params);
+        if (upd !== undefined && upd !== null && !isObject(upd)) {
+          this.fail(new Error("adapter session/update update is not an object"));
+          return;
+        }
         // Adapter frames never carry proxy primitives: strip any `_meta.aoe` they forge.
         // Interpreters still see the adapter's original frame below.
         // Core counts only notifications that carry an update, so match that.
