@@ -37,6 +37,14 @@ describe("LoadWindow", () => {
     expect(window.isLoading("b")).toBe(true);
   });
 
+  it("recognizes a method name that the JSON escapes", () => {
+    for (const method of String.raw`session\/load session\u002fload \u0073ession/load`.split(" ")) {
+      const window = new LoadWindow();
+      window.onClientLine(`{"jsonrpc":"2.0","id":1,"method":"${method}","params":{"sessionId":"s1"}}`);
+      expect(window.isLoading("s1"), method).toBe(true);
+    }
+  });
+
   it("ignores other methods, mentions of session/load, and malformed lines", () => {
     const window = new LoadWindow();
     for (const line of [
@@ -73,6 +81,13 @@ describe("sniffLines", () => {
   it("skips a line that is too long, and reads the next", () => {
     const huge = Buffer.alloc(2 * 1024 * 1024, 0x61);
     expect(collect([huge.subarray(0, 1024 * 1024), huge.subarray(1024 * 1024), Buffer.from("\nnext\n")])).toEqual(["next"]);
+  });
+
+  it("applies the size limit whichever chunk holds the newline", () => {
+    const body = Buffer.alloc(1024 * 1024, 0x61);
+    expect(collect([body, Buffer.from("a\nnext\n")])).toEqual(["next"]);
+    expect(collect([Buffer.concat([body, Buffer.from("a")]), Buffer.from("\nnext\n")])).toEqual(["next"]);
+    expect(collect([body, Buffer.from("\nnext\n")])).toEqual([body.toString(), "next"]);
   });
 
   it("finds a session/load fed in small pieces and with the window state", () => {
