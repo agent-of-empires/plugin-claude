@@ -86,4 +86,36 @@ describe("schema conformance", () => {
     expect(bad({ background_task: { id: "b", ttl_ms: 5 } })).toThrow(/state must be/);
     expect(() => validateEmission({ sessionId: "", update: body, aoe: {} })).toThrow(/sessionId/);
   });
+
+  it("accepts every wakeup.at form core accepts", () => {
+    for (const at of [
+      "2026-12-17T10:00:00Z",
+      "2026-12-17T10:00:00z",
+      "2026-12-17t10:00:00Z",
+      "2026-12-17 10:00:00Z",
+      "2026-12-17T10:00:00+02:00",
+      "2026-12-17T10:00:00+0130",
+      "2026-12-17T10:00:00-0500",
+      "2026-12-17T10:00:00.1Z",
+      "2026-12-17T10:00:00.123456789+00:00",
+      "+2026-12-17T10:00:00Z",
+      "-0001-01-01T00:00:00Z",
+    ]) {
+      expect(() => validateEmission({ sessionId: "s", update: body, aoe: { wakeup: { at } } }), at).not.toThrow();
+    }
+  });
+
+  it("rejects a wakeup.at that is not an RFC 3339 timestamp with an offset", () => {
+    for (const wakeup of [
+      { at: "2026-12-17T10:00:00" },
+      { at: "2026-12-17" },
+      { at: "tomorrow" },
+      { at: "2026-12-17T10:00:00+000" },
+      { at: "2026-12-17T10:00:00.1234567890Z" },
+      { at: 1766000000 },
+      {},
+    ]) {
+      expect(() => validateEmission({ sessionId: "s", update: body, aoe: { wakeup } } as Emission)).toThrow(/wakeup: at must be an RFC 3339/);
+    }
+  });
 });
