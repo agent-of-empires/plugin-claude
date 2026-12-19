@@ -1,6 +1,10 @@
 // An in-memory FileSource for the tailer tests.
 
+import { expect } from "vitest";
 import type { FileSource } from "../../src/interpreters/file-source";
+import { buildFrame } from "../../src/proxy-sdk/envelope";
+import type { Emission } from "../../src/proxy-sdk/index";
+import { envelope } from "../proxy-sdk/schema";
 
 export const STORE = "/store";
 
@@ -67,4 +71,11 @@ export class FakeFiles implements FileSource {
 export async function settle(ms = 0): Promise<void> {
   const { vi } = await import("vitest");
   await vi.advanceTimersByTimeAsync(ms);
+}
+
+/** Every emission must pass the SDK's own checks and the published schema. Returns the framed `_meta.aoe`. */
+export function expectValid(emission: Emission): Record<string, unknown> {
+  const aoe = JSON.parse(buildFrame(emission, "k:1", 0).toString("utf8")).params.update._meta.aoe;
+  expect(envelope(aoe), JSON.stringify(envelope.errors)).toBe(true);
+  return aoe;
 }

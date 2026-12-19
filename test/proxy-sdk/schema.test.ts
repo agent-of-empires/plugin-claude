@@ -1,17 +1,7 @@
-import { readFileSync } from "node:fs";
-import { Ajv2020 } from "ajv/dist/2020.js";
 import { describe, expect, it } from "vitest";
 import { buildFrame, injectHello, validateEmission } from "../../src/proxy-sdk/envelope";
 import type { Emission } from "../../src/proxy-sdk/index";
-import { SCHEMA_PATH } from "./harness";
-
-const ajv = new Ajv2020({ strict: false });
-// The schema's integer ranges are already enforced by minimum and maximum.
-ajv.addFormat("uint32", () => true);
-ajv.addFormat("uint64", () => true);
-ajv.addSchema(JSON.parse(readFileSync(SCHEMA_PATH, "utf8")), "aoe");
-const envelope = ajv.getSchema("aoe#/$defs/Envelope")!;
-const hello = ajv.getSchema("aoe#/$defs/ProxyHello")!;
+import { envelope, hello } from "./schema";
 
 const body = { sessionUpdate: "tool_call", toolCallId: "c1", title: "T" };
 const emissions: Emission[] = [
