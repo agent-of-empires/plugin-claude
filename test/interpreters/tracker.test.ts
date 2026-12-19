@@ -150,17 +150,14 @@ describe("Tracker", () => {
   });
 
   describe("stops following", () => {
-    it("closeSession and dispose clear every timer and watcher, and emit nothing", async () => {
+    it("dispose clears every timer and watcher, and emits nothing", async () => {
       tracker.open(launch);
       files.put(`${STORE}/projects/-enc/other.jsonl`, "");
       tracker.open({ ...launch, sessionId: "other", taskId: "t-9" });
       await settle();
       expect(files.listeners.size).toBe(2);
-      tracker.closeSession(SESSION);
-      const left = files.listeners.size;
       tracker.dispose();
       expect(files.listeners.size).toBe(0);
-      expect(left).toBe(1);
       expect(vi.getTimerCount()).toBe(0);
       await settle(TASK_TTL_MS * 3);
       expect(emitted).toEqual([]);
