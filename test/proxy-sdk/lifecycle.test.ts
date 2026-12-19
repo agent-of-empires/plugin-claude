@@ -137,6 +137,42 @@ describe("child lifecycle", () => {
     });
   });
 
+  describe("when an adapter frame has a serde_json raw value key", () => {
+    // serde_json (raw_value feature, on in core) replaces this object with the parsed content of its string value.
+    const wrap = (inner: string) => `{"$serde_json::private::RawValue":${JSON.stringify(inner)}}`;
+    const meta = `{"aoe":{"v":3,"key":"x"}}`;
+    const upd = (extra: string) => `{"sessionUpdate":"agent_message_chunk"${extra}}`;
+    const note = (params: string) => `{"jsonrpc":"2.0","method":"session/update","params":${params}}`;
+
+    it.each([
+      ["_meta", note(`{"sessionId":"s","update":${upd(`,"_meta":${wrap(meta)}`)}}`)],
+      ["update", note(`{"sessionId":"s","update":${wrap(upd(`,"_meta":${meta}`))}}`)],
+      ["params", note(wrap(`{"sessionId":"s","update":${upd(`,"_meta":${meta}`)}}`))],
+      ["the top level", wrap(note(`{"sessionId":"s","update":${upd(`,"_meta":${meta}`)}}`))],
+      ["result", `{"jsonrpc":"2.0","id":1,"result":${wrap('{"_meta":{"aoe":{"proxy":{}}}}')}}`],
+    ])("rejects run() and forwards nothing when it is at %s", async (_name, line) => {
+      for (const content of [`{"ok":1}\n${line}\n{"after":1}\n`, `{"ok":1}\n${line}`]) {
+        const file = join(tempDir(), "out.ndjson");
+        writeFileSync(file, content);
+        const h = start(["emit", file, "0"]);
+        h.input.end();
+        await expect(h.done).rejects.toThrow(/raw value key/);
+        expect(h.output().toString("utf8")).not.toContain("private");
+        expect(h.output().toString("utf8")).not.toContain("after");
+      }
+    });
+
+    it("still forwards ordinary frames", async () => {
+      const file = join(tempDir(), "out.ndjson");
+      const lines = [note(`{"sessionId":"s","update":${upd(`,"_meta":{"vendor":{"x":1}}`)}}`), '{"jsonrpc":"2.0","id":1,"result":{"a":1}}'];
+      writeFileSync(file, lines.join("\n") + "\n");
+      const h = start(["emit", file, "0"]);
+      h.input.end();
+      await h.done;
+      expect(h.lines()).toEqual(lines);
+    });
+  });
+
   it("rejects acquire after run() has resolved", async () => {
     const h = start(["eof"]);
     h.input.end();

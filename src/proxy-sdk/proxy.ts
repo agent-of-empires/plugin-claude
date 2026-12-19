@@ -6,7 +6,7 @@
 import { spawn, type ChildProcessByStdio } from "node:child_process";
 import type { Readable, Writable } from "node:stream";
 import { constants } from "node:os";
-import { KeyGenerator, buildFrame, idKey, injectHello, isObject, sessionUpdateOf, stripAdapterAoe } from "./envelope.js";
+import { KeyGenerator, buildFrame, hasRawValueKey, idKey, injectHello, isObject, sessionUpdateOf, stripAdapterAoe } from "./envelope.js";
 import { LeaseManager } from "./leases.js";
 import { LineSplitter, splitDelimiter } from "./lines.js";
 import { TRACE_ENV, openTrace, type Trace } from "./trace.js";
@@ -279,7 +279,10 @@ export class Proxy {
         if (rest) {
           // Not a complete frame, but core's line reader still delivers it, so it is
           // stripped too. Emit nothing after it.
-          this.writeToWorker(this.strip(rest));
+          const tail = parse(rest);
+          if (!tail || !this.rejectRawValueKey(tail)) {
+            this.writeToWorker(this.strip(rest));
+          }
           this.sealed = true;
         }
       });
@@ -347,6 +350,15 @@ export class Proxy {
     }
   }
 
+  /** Fails the run on a serde_json raw value key (see hasRawValueKey): the frame is never forwarded. */
+  private rejectRawValueKey(value: Record<string, unknown>): boolean {
+    if (!hasRawValueKey(value)) {
+      return false;
+    }
+    this.fail(new Error("adapter frame has a serde_json raw value key"));
+    return true;
+  }
+
   private trackInitialize(line: Buffer): void {
     const value = parse(line);
     const key = value && value.method === "initialize" ? idKey(value.id) : null;
@@ -358,6 +370,9 @@ export class Proxy {
   private agentLine(line: Buffer): void {
     const value = parse(line);
     let out = line;
+    if (value && this.rejectRawValueKey(value)) {
+      return;
+    }
     if (value) {
       if (value.method === "session/update") {
         // Core's serde also decodes a sequence-form update, whose 4th element is `_meta`, and

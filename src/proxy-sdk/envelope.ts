@@ -146,6 +146,30 @@ export function sessionUpdateOf(params: unknown): unknown {
   return isObject(params) ? params.update : undefined;
 }
 
+const RAW_VALUE_PREFIX = "$serde_json::private::";
+
+function hasPrivateKey(value: unknown): boolean {
+  if (!isObject(value)) {
+    return false;
+  }
+  for (const key in value) {
+    if (Object.hasOwn(value, key) && key.startsWith(RAW_VALUE_PREFIX)) {
+      return true;
+    }
+  }
+  return false;
+}
+
+/**
+ * True when the frame, its params or result, its update or the update's `_meta` has a key serde_json
+ * treats as a raw value wrapper. Core's parser replaces such an object with the content of its string
+ * value, which `JSON.parse` leaves in place, so the two would read different frames.
+ */
+export function hasRawValueKey(value: Record<string, unknown>): boolean {
+  const update = sessionUpdateOf(value.params);
+  return [value, value.params, value.result, update, isObject(update) ? update._meta : undefined].some(hasPrivateKey);
+}
+
 /** Deletes `_meta.aoe` from a session/update object's update, and `_meta` when that empties it. */
 function stripItem(item: unknown): boolean {
   const update = isObject(item) ? sessionUpdateOf(item.params) : undefined;
