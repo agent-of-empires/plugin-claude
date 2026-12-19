@@ -205,6 +205,35 @@ describe("followTask", () => {
     expect(vi.getTimerCount()).toBe(0);
   });
 
+  it("does not end a task while the transcript lookup fails, and finds it once the lookup recovers", async () => {
+    files.failing.find = true;
+    follow();
+    await settle(10_000);
+    expect(gone).toBe(0);
+    expect(ended).toEqual([]);
+    files.put(TRANSCRIPT, notificationLine("t-1", "completed"));
+    files.failing.find = false;
+    await settle(2000);
+    expect(gone).toBe(0);
+    expect(ended).toEqual([{ status: "completed", exitCode: undefined }]);
+  });
+
+  it("does not end a task whose lookups fail mid-tail, and picks up where it recovers", async () => {
+    files.put(TRANSCRIPT, '{"type":"user"}\n');
+    follow();
+    await settle();
+    files.failing = { storeRoot: true, find: true, stat: true };
+    files.append(TRANSCRIPT, notificationLine("t-1", "completed"));
+    files.fire();
+    await settle(10_000);
+    expect(gone).toBe(0);
+    expect(ended).toEqual([]);
+    files.failing = { storeRoot: false, find: false, stat: false };
+    await settle(2000);
+    expect(gone).toBe(0);
+    expect(ended).toEqual([{ status: "completed", exitCode: undefined }]);
+  });
+
   it("polls when no watcher can be installed", async () => {
     files.watching = false;
     files.put(TRANSCRIPT, "");

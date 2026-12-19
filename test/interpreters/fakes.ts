@@ -15,6 +15,8 @@ export class FakeFiles implements FileSource {
   readonly listeners = new Set<() => void>();
   readonly real = new Map<string, string>();
   watching = true;
+  /** Lookups that fail instead of answering, as a failed `docker exec` or EACCES would. */
+  failing = { storeRoot: false, find: false, stat: false };
 
   constructor(private readonly store = STORE) {}
 
@@ -33,14 +35,20 @@ export class FakeFiles implements FileSource {
     }
   }
 
-  storeRoot = () => Promise.resolve(this.store);
+  storeRoot = () => (this.failing.storeRoot ? Promise.reject(new Error("storeRoot failed")) : Promise.resolve(this.store));
 
   find(dir: string, leaf: string): Promise<string | null> {
+    if (this.failing.find) {
+      return Promise.reject(new Error("find failed"));
+    }
     const hit = [...this.contents.keys()].sort().find((p) => p.startsWith(`${dir}/`) && p.endsWith(`/${leaf}`) && p.slice(dir.length + 1).split("/").length === 2);
     return Promise.resolve(hit ?? null);
   }
 
   stat(path: string): Promise<number | null> {
+    if (this.failing.stat) {
+      return Promise.reject(new Error("stat failed"));
+    }
     return Promise.resolve(this.contents.get(path)?.length ?? null);
   }
 
