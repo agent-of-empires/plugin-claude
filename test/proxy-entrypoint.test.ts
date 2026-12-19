@@ -4,7 +4,11 @@ import { closeSync, existsSync, fstatSync, mkdtempSync, openSync, readFileSync, 
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
+
+// The test timeout must exceed run()'s 15000 ms deadline, or vitest fails a stalled test
+// before the deadline can kill the child process group.
+vi.setConfig({ testTimeout: 30_000 });
 
 const PROXY = fileURLToPath(new URL("../.aoe-build/dist/proxy.js", import.meta.url));
 const ROOT = fileURLToPath(new URL("..", import.meta.url));
