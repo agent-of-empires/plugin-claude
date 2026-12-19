@@ -6,7 +6,7 @@
 
 import { createClaudeLifecycle } from "./interpreters/claude-lifecycle.js";
 import { hostFileSource, sandboxFileSource } from "./interpreters/file-source.js";
-import { claudeStoreRoot, readContainerId } from "./interpreters/launch-config.js";
+import { claudeStoreRoot, LAUNCH_CONFIG_ENV, readContainerId } from "./interpreters/launch-config.js";
 import { LoadWindow, sniffLines } from "./interpreters/load-window.js";
 import { claudeConfigDirFromArgs } from "./interpreters/sandbox-env.js";
 import { Tracker } from "./interpreters/tracker.js";
@@ -14,7 +14,6 @@ import { sandboxFds } from "./proxy-fds.js";
 import { createProxy, type Interpreter } from "./proxy-sdk/index.js";
 
 const PLUGIN_ID = "agent-of-empires.claude";
-const LAUNCH_CONFIG_ENV = "AOE_PROXY_LAUNCH_CONFIG";
 // The Claude interpreters are off unless this is "1". Core still parses Claude's own
 // `_meta` on a proxied stream and would emit every background task, wakeup and monitor
 // a second time. Removing the flag, and registering the interpreters always, is a
