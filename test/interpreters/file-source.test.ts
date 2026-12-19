@@ -1,0 +1,208 @@
+import { mkdirSync, mkdtempSync, symlinkSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { containerRuntime, hostFileSource, sandboxFileSource, type FsOps, type Runner } from "../../src/interpreters/file-source";
+import { claudeStoreRoot, readContainerId } from "../../src/interpreters/launch-config";
+import { FileTail } from "../../src/interpreters/file-tail";
+import { settle } from "./fakes";
+
+const enoent = () => Object.assign(new Error("ENOENT"), { code: "ENOENT" });
+
+/** A fake fs that counts open and close calls. */
+function fakeFs(files: Record<string, string>) {
+  const counts = { open: 0, close: 0 };
+  const ops: FsOps = {
+    open: async (path) => {
+      if (!(path in files)) {
+        throw enoent();
+      }
+      counts.open += 1;
+      return {
+        read: async (buf, offset, length, position) => {
+          const bytes = Buffer.from(files[path]).subarray(position, position + length);
+          bytes.copy(buf, offset);
+          return { bytesRead: bytes.length };
+        },
+        close: async () => {
+          counts.close += 1;
+        },
+      };
+    },
+    stat: async (path) => {
+      if (!(path in files)) {
+        throw enoent();
+      }
+      return { size: files[path].length, isFile: () => true };
+    },
+    readdir: async (path) => {
+      const names = Object.keys(files)
+        .filter((p) => p.startsWith(`${path}/`))
+        .map((p) => p.slice(path.length + 1).split("/")[0]);
+      if (names.length === 0) {
+        throw enoent();
+      }
+      return [...new Set(names)];
+    },
+    realpath: async (path) => path,
+    watch: () => ({ close: () => undefined }),
+  };
+  return { ops, counts };
+}
+
+describe("hostFileSource", () => {
+  it("opens and closes once per read, also when the read fails", async () => {
+    const { ops, counts } = fakeFs({ "/s/a.jsonl": "hello world" });
+    const source = hostFileSource("/s", ops);
+    expect((await source.read("/s/a.jsonl", 6, 100))?.toString()).toBe("world");
+    expect(await source.read("/s/missing", 0, 10)).toBeNull();
+    expect(counts).toEqual({ open: 1, close: 1 });
+    const failing: FsOps = { ...ops, open: async () => ({ read: () => Promise.reject(new Error("EIO")), close: async () => void (counts.close += 1) }) };
+    await expect(hostFileSource("/s", failing).read("/s/a.jsonl", 0, 1)).rejects.toThrow("EIO");
+    expect(counts.close).toBe(2);
+  });
+
+  it("finds the first project directory holding the transcript", async () => {
+    const { ops } = fakeFs({ "/s/projects/b/x.jsonl": "", "/s/projects/a/x.jsonl": "", "/s/projects/c/y.jsonl": "" });
+    const source = hostFileSource("/s", ops);
+    expect(await source.find("/s/projects", "x.jsonl")).toBe("/s/projects/a/x.jsonl");
+    expect(await source.find("/s/projects", "z.jsonl")).toBeNull();
+    expect(await source.find("/s/none", "x.jsonl")).toBeNull();
+    expect(await source.stat("/s/projects/a/x.jsonl")).toBe(0);
+    expect(await source.stat("/s/nope")).toBeNull();
+  });
+});
+
+describe("tail resources", () => {
+  beforeEach(() => vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] }));
+  afterEach(() => vi.useRealTimers());
+
+  it("leaves no file handle, watcher or timer behind (fake fs)", async () => {
+    const { ops, counts } = fakeFs({ "/s/projects/p/sid.jsonl": '{"a":1}\n{"b":2}\n' });
+    const files = hostFileSource("/s", ops);
+    const lines: string[] = [];
+    const tail = new FileTail({ files, resolve: () => files.find("/s/projects", "sid.jsonl"), onLine: (l) => void lines.push(l.toString()) });
+    tail.start();
+    await settle();
+    await settle(30_000);
+    expect(lines).toEqual(['{"a":1}', '{"b":2}']);
+    expect(counts.open).toBeGreaterThan(0);
+    tail.stop();
+    expect(counts.open).toBe(counts.close);
+  });
+
+  it("leaves no active resource behind (real fs)", async () => {
+    vi.useRealTimers();
+    const dir = mkdtempSync(join(tmpdir(), "tail-"));
+    const path = join(dir, "t.jsonl");
+    writeFileSync(path, "one\ntwo\n");
+    const watchers = () => process.getActiveResourcesInfo().filter((r) => r === "FSWatcher").length;
+    const before = watchers();
+    const lines: string[] = [];
+    const files = hostFileSource(dir);
+    const tail = new FileTail({ files, resolve: async () => path, onLine: (l) => void lines.push(l.toString()) });
+    tail.start();
+    for (let i = 0; i < 100 && lines.length < 2; i += 1) {
+      await new Promise((r) => setTimeout(r, 10));
+    }
+    expect(lines).toEqual(["one", "two"]);
+    expect(watchers()).toBe(before + 1);
+    tail.stop();
+    await new Promise((r) => setTimeout(r, 20));
+    expect(watchers()).toBe(before);
+  });
+
+  it("canonicalizes through symlinks (real fs)", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "tail-"));
+    mkdirSync(join(dir, "real"));
+    symlinkSync(join(dir, "real"), join(dir, "link"));
+    const files = hostFileSource(dir);
+    expect(await files.realpath(join(dir, "link"))).toBe(await files.realpath(join(dir, "real")));
+    expect(await files.realpath(join(dir, "none"))).toBeNull();
+  });
+});
+
+describe("sandboxFileSource", () => {
+  function fake(answers: Record<string, { code?: number; stdout?: string }> = {}) {
+    const calls: string[][] = [];
+    const run: Runner = async (argv) => {
+      calls.push(argv);
+      const answer = answers[argv[3]] ?? {};
+      return { code: answer.code ?? 0, stdout: Buffer.from(answer.stdout ?? "") };
+    };
+    return { calls, source: sandboxFileSource({ runtime: "podman", containerId: "c1", run }) };
+  }
+
+  it("runs every command as `<runtime> exec <container> ...`", async () => {
+    const { calls, source } = fake({ stat: { stdout: "42\n" }, realpath: { stdout: "/real/p\n" }, sh: { stdout: "/store/projects/p/s.jsonl" } });
+    expect(await source.stat("/f")).toBe(42);
+    expect(await source.realpath("/p")).toBe("/real/p");
+    expect(await source.find("/store/projects", "s.jsonl")).toBe("/store/projects/p/s.jsonl");
+    expect((await source.read("/f", 10, 5))?.toString()).toBe("/store/projects/p/s.jsonl");
+    for (const argv of calls) {
+      expect(argv.slice(0, 3)).toEqual(["podman", "exec", "c1"]);
+    }
+    expect(calls[0]).toEqual(["podman", "exec", "c1", "stat", "-c", "%s", "--", "/f"]);
+    // The read is a 1-based tail from the offset, bounded by head.
+    expect(calls[3].slice(-4)).toEqual(["sh", "11", "/f", "5"]);
+  });
+
+  it("maps a failed command to null", async () => {
+    const { source } = fake({ stat: { code: 1 }, realpath: { code: 1 }, sh: { code: 1 } });
+    expect(await source.stat("/f")).toBeNull();
+    expect(await source.realpath("/f")).toBeNull();
+    expect(await source.find("/d", "l")).toBeNull();
+    expect(await source.read("/f", 0, 1)).toBeNull();
+  });
+
+  it("probes the store path once, and again after a failure", async () => {
+    let fail = true;
+    const calls: string[][] = [];
+    const run: Runner = async (argv) => {
+      calls.push(argv);
+      return fail ? { code: 1, stdout: Buffer.alloc(0) } : { code: 0, stdout: Buffer.from("/home/u/.claude") };
+    };
+    const source = sandboxFileSource({ runtime: "docker", containerId: "c1", run });
+    await expect(source.storeRoot()).rejects.toThrow();
+    fail = false;
+    expect(await source.storeRoot()).toBe("/home/u/.claude");
+    expect(await source.storeRoot()).toBe("/home/u/.claude");
+    expect(calls).toHaveLength(2);
+    expect(calls[0].join(" ")).toContain("CLAUDE_CONFIG_DIR:-$HOME/.claude");
+    expect(source.watch).toBeUndefined();
+  });
+
+  it("picks the runtime from the adapter wrapper", () => {
+    expect(containerRuntime("docker")).toBe("docker");
+    expect(containerRuntime("/usr/local/bin/podman")).toBe("/usr/local/bin/podman");
+    expect(containerRuntime("/opt/aoe/wrapper.sh")).toBe("docker");
+    expect(containerRuntime("claude-agent-acp")).toBe("docker");
+  });
+});
+
+describe("launch config", () => {
+  const write = (body: unknown) => {
+    const path = join(mkdtempSync(join(tmpdir(), "launch-")), "launch.json");
+    writeFileSync(path, typeof body === "string" ? body : JSON.stringify(body));
+    return { AOE_PROXY_LAUNCH_CONFIG: path };
+  };
+
+  it("reads only the container id", () => {
+    expect(readContainerId(write({ version: 1, session_id: "s", container_id: "abc", store_root: "/aoe" }))).toBe("abc");
+    expect(readContainerId(write({ version: 1, session_id: "s", container_id: null, store_root: "/aoe" }))).toBeNull();
+    expect(readContainerId(write({ version: 2, container_id: "abc" }))).toBeNull();
+    expect(readContainerId(write("not json"))).toBeNull();
+    expect(readContainerId({ AOE_PROXY_LAUNCH_CONFIG: "/no/such/file" })).toBeNull();
+    expect(readContainerId({})).toBeNull();
+  });
+
+  it("derives the Claude store from CLAUDE_CONFIG_DIR or HOME, not from the file's store_root", () => {
+    const home = mkdtempSync(join(tmpdir(), "home-"));
+    mkdirSync(join(home, ".claude"));
+    const root = claudeStoreRoot({ HOME: home }, "/cwd");
+    expect(root.endsWith("/.claude")).toBe(true);
+    const custom = mkdtempSync(join(tmpdir(), "cfg-"));
+    expect(claudeStoreRoot({ HOME: home, CLAUDE_CONFIG_DIR: custom }, "/cwd")).toBe(claudeStoreRoot({ CLAUDE_CONFIG_DIR: custom }, "/x"));
+    expect(claudeStoreRoot({ CLAUDE_CONFIG_DIR: "rel/dir" }, "/work")).toBe("/work/rel/dir");
+  });
+});
