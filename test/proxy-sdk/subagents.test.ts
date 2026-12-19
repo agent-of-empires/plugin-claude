@@ -45,7 +45,7 @@ const METADATA_ONLY = [
   }),
 ];
 
-// ACP subagents RFD shapes as core consumes them: subagent_update, a frame addressed
+// ACP subagents RFD shapes from core src/acp/acp_client/connection/subagents.rs tests: subagent_update, a frame addressed
 // to the child session, and an Agent tool_call with rawInput.run_in_background.
 const RFD = [
   frame("s1", {
@@ -56,9 +56,9 @@ const RFD = [
     status: "pending",
     rawInput: { description: "bg", prompt: "work", run_in_background: true },
   }),
-  frame("s1", { sessionUpdate: "subagent_update", subagentSessionId: "child-1", toolCallId: "toolu_rfd_1", state: "running" }),
+  frame("s1", { sessionUpdate: "subagent_update", sessionId: "child-1", title: "Explore", state: { state: "running" } }),
   frame("child-1", { sessionUpdate: "agent_message_chunk", content: { type: "text", text: "working" } }),
-  frame("s1", { sessionUpdate: "subagent_update", subagentSessionId: "child-1", toolCallId: "toolu_rfd_1", state: "completed" }),
+  frame("s1", { sessionUpdate: "subagent_update", sessionId: "child-1", state: { state: "idle", stopReason: "end_turn" } }),
 ];
 
 async function relay(raw: string): Promise<{ out: string; frames: Record<string, unknown>[] }> {
