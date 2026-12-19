@@ -60,3 +60,8 @@ With env `AOE_ACP_PROXY_TRACE=<path>` (or the `tracePath` option):
 - `<path>.client`: the bytes received from the worker.
 
 Both files are mode 0600. A trace failure is fatal: `run()` rejects and the adapter is killed.
+
+Warnings:
+
+- The trace is not redacted. Both files hold the full prompts and responses as plain text. Enable it only when you accept that, and delete both files afterwards.
+- Both files are opened with `w`, so a launch truncates any existing file at those paths. Two launches that share a trace path truncate each other's files. Use a distinct path per launch.
