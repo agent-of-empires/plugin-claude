@@ -97,6 +97,10 @@ mod tests {
 
         let launch = claude.launch.as_ref().expect("claude needs a launch table");
         assert_eq!(launch.oneshot_flag.as_deref(), Some("-p"));
+        assert_eq!(
+            launch.install_hint.as_deref(),
+            Some("npm install -g @anthropic-ai/claude-code")
+        );
         assert_eq!(launch.model_flag.as_deref(), Some("--model"));
         assert_eq!(launch.session_name_flag.as_deref(), Some("--name"));
         assert_eq!(launch.oneshot_cheap_model.as_deref(), Some("haiku"));
