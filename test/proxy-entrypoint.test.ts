@@ -27,6 +27,8 @@ interface RunOptions {
   /** Lines written to stdin; stdin ends once a response with this id arrives (or at once without one). */
   input?: string[];
   endOnId?: number;
+  /** Keeps stdin open after the endOnId response until this returns true (up to 10 s), so work the adapter's shutdown would abort can finish. */
+  endWhen?: () => boolean;
 }
 
 function run(command: string, args: string[], opts: RunOptions = {}): Promise<Result> {
@@ -40,6 +42,7 @@ function run(command: string, args: string[], opts: RunOptions = {}): Promise<Re
   const child = spawn(command, args, { stdio, env: opts.env ?? process.env });
   const chunks: Buffer[] = [];
   let seen = "";
+  let ended = false;
   const endOnId = opts.endOnId;
   child.stdout!.on("data", (chunk: Buffer) => {
     chunks.push(chunk);
@@ -49,8 +52,17 @@ function run(command: string, args: string[], opts: RunOptions = {}): Promise<Re
     seen += chunk.toString("utf8");
     const lines = seen.split("\n");
     seen = lines.pop() ?? "";
-    if (lines.some((l) => (JSON.parse(l) as { id?: number }).id === endOnId)) {
-      child.stdin!.end();
+    if (!ended && lines.some((l) => (JSON.parse(l) as { id?: number }).id === endOnId)) {
+      ended = true;
+      const deadline = Date.now() + 10_000;
+      const closeWhenReady = () => {
+        if (!opts.endWhen || opts.endWhen() || Date.now() >= deadline) {
+          child.stdin!.end();
+        } else {
+          setTimeout(closeWhenReady, 25);
+        }
+      };
+      closeWhenReady();
     }
   });
   for (const line of opts.input ?? []) {
@@ -185,7 +197,7 @@ describe("claude-proxy", () => {
     const config = join(dir, "launch.json");
     writeFileSync(config, JSON.stringify({ version: 1, session_id: "s1", container_id: "c-123", store_root: "/aoe" }));
     const env = { ...process.env, AOE_CLAUDE_INTERPRETERS: "1", AOE_PROXY_LAUNCH_CONFIG: config, FAKE_RUNTIME_LOG: log };
-    await run(process.execPath, [PROXY, runtime, "adapter"], { env, input: [JSON.stringify(prompt)], endOnId: 3 });
+    await run(process.execPath, [PROXY, runtime, "adapter"], { env, input: [JSON.stringify(prompt)], endOnId: 3, endWhen: () => existsSync(log) && readFileSync(log, "utf8").includes("\n") });
     const first = JSON.parse(readFileSync(log, "utf8").split("\n")[0]);
     expect(first.slice(0, 2)).toEqual(["exec", "c-123"]);
   });
