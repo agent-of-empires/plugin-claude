@@ -1,3 +1,4 @@
+import { getEventListeners } from "node:events";
 import { mkdirSync, mkdtempSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -239,7 +240,8 @@ describe("sandboxFileSource", () => {
       const signals: Array<AbortSignal | undefined> = [];
       const run: Runner = (_argv, signal) => {
         signals.push(signal);
-        return new Promise(() => undefined); // never answers
+        // Never answers, until the signal aborts.
+        return new Promise((_, reject) => signal?.addEventListener("abort", () => reject(new DOMException("aborted", "AbortError")), { once: true }));
       };
       const source = sandboxFileSource({ runtime: "docker", containerId: "c1", run });
       const pending = Array.from({ length: MAX_CONCURRENT_EXECS + 2 }, (_, i) => source.stat(`/f${i}`).catch((err: Error) => err));
@@ -253,6 +255,19 @@ describe("sandboxFileSource", () => {
       await expect(source.stat("/g")).rejects.toThrow();
       expect(signals).toHaveLength(MAX_CONCURRENT_EXECS);
     });
+  });
+
+  it("keeps no reference to a result and adds no listener to the signal per exec", async () => {
+    const signals: AbortSignal[] = [];
+    const run: Runner = async (_argv, signal) => {
+      signals.push(signal!);
+      return { code: 0, stdout: Buffer.alloc(1024 * 1024) };
+    };
+    const source = sandboxFileSource({ runtime: "docker", containerId: "c1", run });
+    for (let i = 0; i < 50; i += 1) {
+      await source.read("/f", 0, 1);
+    }
+    expect(getEventListeners(signals[0], "abort").length).toBeLessThanOrEqual(1);
   });
 
   it("execs through the given runtime binary, such as Apple's `container`", async () => {

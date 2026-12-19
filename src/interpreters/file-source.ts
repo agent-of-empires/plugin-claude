@@ -139,8 +139,7 @@ async function lookup(result: Promise<{ code: number; stdout: Buffer }>): Promis
 export function sandboxFileSource(opts: { runtime: string; containerId: string; run?: Runner; configDir?: string | null }): FileSource {
   const run = opts.run ?? execRunner;
   const abort = new AbortController();
-  const closed = new Promise<never>((_, reject) => abort.signal.addEventListener("abort", () => reject(new Error("file source closed")), { once: true }));
-  closed.catch(() => undefined);
+  const closedError = () => new Error("file source closed");
   let active = 0;
   const waiting: Array<() => void> = [];
   // At most MAX_CONCURRENT_EXECS run at once, first come first served. Closing rejects what is running and what is queued.
@@ -152,9 +151,16 @@ export function sandboxFileSource(opts: { runtime: string; containerId: string; 
     }
     try {
       if (abort.signal.aborted) {
-        throw new Error("file source closed");
+        throw closedError();
       }
-      return await Promise.race([run([opts.runtime, "exec", opts.containerId, ...cmd], abort.signal), closed]);
+      // The runner kills its process when the signal aborts, so awaiting it directly settles on close.
+      const result = await run([opts.runtime, "exec", opts.containerId, ...cmd], abort.signal).catch((err: unknown) => {
+        throw abort.signal.aborted ? closedError() : err;
+      });
+      if (abort.signal.aborted) {
+        throw closedError();
+      }
+      return result;
     } finally {
       // The slot goes straight to the next in line.
       const next = waiting.shift();
