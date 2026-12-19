@@ -1,7 +1,7 @@
 // The shipped claude-proxy registers no interpreter on Agent or subagent frames: they must
 // reach the host byte for byte (so nothing, including `_meta.aoe`, is added), and core's own
-// Claude parsing yields the same events as without the proxy. Runs the built entrypoint (run `npm run build`
-// first); the `echo` adapter mode pipes stdin to stdout, so no initialize hello is involved.
+// Claude parsing yields the same events as without the proxy. Runs the built entrypoint, so run `npm run build`
+// before `npm test` locally (CI does); the `echo` adapter mode pipes stdin to stdout, so no initialize hello is involved.
 import { spawn } from "node:child_process";
 import { existsSync } from "node:fs";
 import { fileURLToPath } from "node:url";
@@ -74,6 +74,7 @@ const RFD = [
 ];
 
 async function relay(raw: string): Promise<string> {
+  // argv contract: `claude-proxy <adapter command> [args...]`. The adapter command is node itself, running the fixture in `echo` mode.
   const child = spawn(process.execPath, [PROXY, process.execPath, ACP_ADAPTER, "echo"], { stdio: ["pipe", "pipe", "inherit"] });
   const chunks: Buffer[] = [];
   child.stdout.on("data", (chunk: Buffer) => chunks.push(chunk));
