@@ -1,9 +1,9 @@
 // claude-proxy end to end: spawns the built entrypoint (run `npm run build` first).
 import { execFileSync, spawn } from "node:child_process";
-import { closeSync, existsSync, mkdtempSync, openSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, closeSync, existsSync, mkdirSync, mkdtempSync, openSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
 const PROXY = fileURLToPath(new URL("../.aoe-build/dist/proxy.js", import.meta.url));
@@ -11,6 +11,8 @@ const ROOT = fileURLToPath(new URL("..", import.meta.url));
 const LAUNCHER = join(ROOT, ".aoe-build/node/bin/claude-proxy");
 const SHIM = fileURLToPath(new URL("./fixtures/shim.mjs", import.meta.url));
 const PROBE = fileURLToPath(new URL("./fixtures/probe.mjs", import.meta.url));
+const LIFECYCLE = fileURLToPath(new URL("./fixtures/lifecycle-adapter.mjs", import.meta.url));
+const DISPOSE_SPY = fileURLToPath(new URL("./fixtures/dispose-spy.mjs", import.meta.url));
 const ACP_ADAPTER = fileURLToPath(new URL("./proxy-sdk/fixtures/adapter.mjs", import.meta.url));
 
 interface Result {
@@ -25,6 +27,8 @@ interface RunOptions {
   /** Lines written to stdin; stdin ends once a response with this id arrives (or at once without one). */
   input?: string[];
   endOnId?: number;
+  /** Keeps stdin open after the endOnId response until this returns true (up to 10 s), so work the adapter's shutdown would abort can finish. */
+  endWhen?: () => boolean;
 }
 
 function run(command: string, args: string[], opts: RunOptions = {}): Promise<Result> {
@@ -38,6 +42,7 @@ function run(command: string, args: string[], opts: RunOptions = {}): Promise<Re
   const child = spawn(command, args, { stdio, env: opts.env ?? process.env });
   const chunks: Buffer[] = [];
   let seen = "";
+  let ended = false;
   const endOnId = opts.endOnId;
   child.stdout!.on("data", (chunk: Buffer) => {
     chunks.push(chunk);
@@ -47,8 +52,17 @@ function run(command: string, args: string[], opts: RunOptions = {}): Promise<Re
     seen += chunk.toString("utf8");
     const lines = seen.split("\n");
     seen = lines.pop() ?? "";
-    if (lines.some((l) => (JSON.parse(l) as { id?: number }).id === endOnId)) {
-      child.stdin!.end();
+    if (!ended && lines.some((l) => (JSON.parse(l) as { id?: number }).id === endOnId)) {
+      ended = true;
+      const deadline = Date.now() + 10_000;
+      const closeWhenReady = () => {
+        if (!opts.endWhen || opts.endWhen() || Date.now() >= deadline) {
+          child.stdin!.end();
+        } else {
+          setTimeout(closeWhenReady, 25);
+        }
+      };
+      closeWhenReady();
     }
   });
   for (const line of opts.input ?? []) {
@@ -70,6 +84,18 @@ const lines = (buf: Buffer): string[] =>
     .filter((l) => l !== "");
 
 let dir = "";
+
+/** An executable named `name` that runs the lifecycle fixture, so it can stand in for the adapter wrapper and for the runtime's own `exec`. */
+function fakeRuntime(name: string): string {
+  const bin = join(dir, `bin-${name}`);
+  mkdirSync(bin, { recursive: true });
+  const path = join(bin, name);
+  writeFileSync(path, `#!/bin/sh\nexec '${process.execPath}' '${LIFECYCLE}' "$@"\n`);
+  chmodSync(path, 0o755);
+  return path;
+}
+
+const prompt = { jsonrpc: "2.0", id: 3, method: "session/prompt", params: { sessionId: "s1", prompt: [{ type: "text", text: "go" }] } };
 
 beforeAll(() => {
   if (!existsSync(PROXY)) {
@@ -163,5 +189,81 @@ describe("claude-proxy", () => {
 
   it("generates a launcher that execs node with -- before the proxy entrypoint", () => {
     expect(readFileSync(LAUNCHER, "utf8")).toMatch(/^#!\/bin\/sh\nexec '(?:[^']|'\\'')+' -- '(?:[^']|'\\'')+\/dist\/proxy\.js' "\$@"\n$/);
+  });
+
+  it("with the interpreters on, execs through the adapter command inside the container named by the launch config", async () => {
+    const runtime = fakeRuntime("container");
+    const log = join(dir, "runtime.log");
+    const config = join(dir, "launch.json");
+    writeFileSync(config, JSON.stringify({ version: 1, session_id: "s1", container_id: "c-123", store_root: "/aoe" }));
+    const env = { ...process.env, AOE_CLAUDE_INTERPRETERS: "1", AOE_PROXY_LAUNCH_CONFIG: config, FAKE_RUNTIME_LOG: log };
+    await run(process.execPath, [PROXY, runtime, "adapter"], { env, input: [JSON.stringify(prompt)], endOnId: 3, endWhen: () => existsSync(log) && readFileSync(log, "utf8").includes("\n") });
+    const first = JSON.parse(readFileSync(log, "utf8").split("\n")[0]);
+    expect(first.slice(0, 2)).toEqual(["exec", "c-123"]);
+  });
+
+  describe("interpreters", () => {
+    const parse = (out: Result) => lines(out.stdout).map((l) => JSON.parse(l) as { params?: { sessionId?: string; update?: { toolCallId?: string; _meta?: { aoe?: { background_task?: { id: string; state: string } } } } } });
+    const tasks = (out: Result) => parse(out).filter((f) => f.params?.update?._meta?.aoe?.background_task);
+    /** An empty Claude store, so a launched task finds no transcript. */
+    const envFor = (extra: NodeJS.ProcessEnv = {}) => ({ ...process.env, AOE_CLAUDE_INTERPRETERS: undefined, CLAUDE_CONFIG_DIR: mkdtempSync(join(dir, "store-")), ...extra });
+
+    it("changes nothing without the flag", async () => {
+      const runtime = fakeRuntime("docker");
+      const direct = await run(runtime, ["adapter"], { env: envFor(), input: [JSON.stringify(prompt)], endOnId: 3 });
+      const proxied = await run(process.execPath, [PROXY, runtime, "adapter"], { env: envFor(), input: [JSON.stringify(prompt)], endOnId: 3 });
+      expect(tasks(proxied)).toEqual([]);
+      expect(lines(proxied.stdout)).toEqual(lines(direct.stdout));
+    });
+
+    it("with the flag, a Bash background task adds a started frame and relays the rest unchanged", async () => {
+      const runtime = fakeRuntime("docker");
+      const direct = await run(runtime, ["adapter"], { env: envFor(), input: [JSON.stringify(prompt)], endOnId: 3 });
+      const proxied = await run(process.execPath, [PROXY, runtime, "adapter"], { env: envFor({ AOE_CLAUDE_INTERPRETERS: "1" }), input: [JSON.stringify(prompt)], endOnId: 3 });
+      const started = tasks(proxied).filter((f) => f.params?.update?._meta?.aoe?.background_task?.state === "started");
+      expect(started).toHaveLength(1);
+      expect(started[0].params).toMatchObject({ sessionId: "s1", update: { toolCallId: "tc-live", _meta: { aoe: { background_task: { id: "bg-tc-live" } } } } });
+      const relayed = lines(proxied.stdout).filter((l) => !JSON.parse(l).params?.update?._meta?.aoe);
+      expect(relayed).toEqual(lines(direct.stdout));
+    });
+
+    it("starts nothing for a session/load replay, and relays the stream unchanged", async () => {
+      const runtime = fakeRuntime("docker");
+      const load = { jsonrpc: "2.0", id: 2, method: "session/load", params: { sessionId: "s1", cwd: "/w", mcpServers: [] } };
+      const input = [JSON.stringify(load), JSON.stringify(prompt)];
+      const direct = await run(runtime, ["adapter"], { env: envFor(), input, endOnId: 3 });
+      const proxied = await run(process.execPath, [PROXY, runtime, "adapter"], { env: envFor({ AOE_CLAUDE_INTERPRETERS: "1" }), input, endOnId: 3 });
+      const started = tasks(proxied).filter((f) => f.params?.update?._meta?.aoe?.background_task?.state === "started");
+      expect(started.map((f) => f.params?.update?.toolCallId)).toEqual(["tc-live"]);
+      expect(lines(direct.stdout).some((l) => l.includes("tc-replay"))).toBe(true);
+      expect(lines(proxied.stdout).filter((l) => !JSON.parse(l).params?.update?._meta?.aoe)).toEqual(lines(direct.stdout));
+    });
+
+    it("disposes the tracker when the adapter exits, with the flag only", async () => {
+      const runtime = fakeRuntime("docker");
+      const argv = ["--import", pathToFileURL(DISPOSE_SPY).href, PROXY, runtime, "adapter"];
+      for (const [flag, want] of [["1", "disposed\n"], [undefined, ""]] as const) {
+        const log = join(dir, `dispose-${flag ?? "off"}.log`);
+        const out = await run(process.execPath, argv, { env: envFor({ AOE_CLAUDE_INTERPRETERS: flag, DISPOSE_LOG: log }), input: [JSON.stringify(prompt)], endOnId: 3 });
+        expect(out.code).toBe(0);
+        expect(existsSync(log) ? readFileSync(log, "utf8") : "").toBe(want);
+      }
+    });
+
+    it("exits 1 when the proxy cannot start, with stdin still open, with or without the flag", async () => {
+      const env = (flag: string | undefined) => envFor({ AOE_CLAUDE_INTERPRETERS: flag, AOE_ACP_PROXY_TRACE: join(dir, "no-such-dir", "trace.log") });
+      for (const flag of ["1", undefined]) {
+        const child = spawn(process.execPath, [PROXY, process.execPath, ACP_ADAPTER, "acp"], { stdio: ["pipe", "ignore", "ignore"], env: env(flag) });
+        const code = await new Promise<number | null | "timeout">((resolve) => {
+          const timer = setTimeout(() => resolve("timeout"), 5000);
+          child.on("close", (c) => {
+            clearTimeout(timer);
+            resolve(c);
+          });
+        });
+        child.kill();
+        expect(code).toBe(1);
+      }
+    });
   });
 });
