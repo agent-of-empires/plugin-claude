@@ -1,6 +1,6 @@
 // claude-proxy end to end: spawns the built entrypoint (run `npm run build` first).
 import { execFileSync, spawn } from "node:child_process";
-import { closeSync, existsSync, fstatSync, mkdtempSync, openSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, closeSync, existsSync, fstatSync, mkdirSync, mkdtempSync, openSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -15,6 +15,7 @@ const ROOT = fileURLToPath(new URL("..", import.meta.url));
 const LAUNCHER = join(ROOT, ".aoe-build/node/bin/claude-proxy");
 const SHIM = fileURLToPath(new URL("./fixtures/shim.mjs", import.meta.url));
 const PROBE = fileURLToPath(new URL("./fixtures/probe.mjs", import.meta.url));
+const LIFECYCLE = fileURLToPath(new URL("./fixtures/lifecycle-adapter.mjs", import.meta.url));
 const ACP_ADAPTER = fileURLToPath(new URL("./proxy-sdk/fixtures/adapter.mjs", import.meta.url));
 
 interface Result {
@@ -96,6 +97,18 @@ const lines = (buf: Buffer): string[] =>
     .filter((l) => l !== "");
 
 let dir = "";
+
+/** An executable named `name` that runs the lifecycle fixture, so it can stand in for the adapter wrapper and for the runtime's own `exec`. */
+function fakeRuntime(name: string): string {
+  const bin = join(dir, `bin-${name}`);
+  mkdirSync(bin, { recursive: true });
+  const path = join(bin, name);
+  writeFileSync(path, `#!/bin/sh\nexec '${process.execPath}' '${LIFECYCLE}' "$@"\n`);
+  chmodSync(path, 0o755);
+  return path;
+}
+
+const prompt = { jsonrpc: "2.0", id: 3, method: "session/prompt", params: { sessionId: "s1", prompt: [{ type: "text", text: "go" }] } };
 
 beforeAll(() => {
   if (!existsSync(PROXY)) {
@@ -207,5 +220,16 @@ describe("claude-proxy", () => {
 
   it("generates a launcher that execs node with -- before the proxy entrypoint", () => {
     expect(readFileSync(LAUNCHER, "utf8")).toMatch(/^#!\/bin\/sh\nexec '(?:[^']|'\\'')+' -- '(?:[^']|'\\'')+\/dist\/proxy\.js' "\$@"\n$/);
+  });
+
+  it("with the interpreters on, execs through the adapter command inside the container named by the launch config", async () => {
+    const runtime = fakeRuntime("container");
+    const log = join(dir, "runtime.log");
+    const config = join(dir, "launch.json");
+    writeFileSync(config, JSON.stringify({ version: 1, session_id: "s1", container_id: "c-123", store_root: "/aoe" }));
+    const env = { ...process.env, AOE_CLAUDE_INTERPRETERS: "1", AOE_PROXY_LAUNCH_CONFIG: config, FAKE_RUNTIME_LOG: log };
+    await run(process.execPath, [PROXY, runtime, "adapter"], { env, input: [JSON.stringify(prompt)], endOnId: 3 });
+    const first = JSON.parse(readFileSync(log, "utf8").split("\n")[0]);
+    expect(first.slice(0, 2)).toEqual(["exec", "c-123"]);
   });
 });

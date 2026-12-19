@@ -5,7 +5,7 @@
 // the proxy hello to the initialize result.
 
 import { createClaudeLifecycle } from "./interpreters/claude-lifecycle.js";
-import { containerRuntime, hostFileSource, sandboxFileSource } from "./interpreters/file-source.js";
+import { hostFileSource, sandboxFileSource } from "./interpreters/file-source.js";
 import { claudeStoreRoot, readContainerId } from "./interpreters/launch-config.js";
 import { Tracker } from "./interpreters/tracker.js";
 import { sandboxFds } from "./proxy-fds.js";
@@ -27,6 +27,7 @@ if (!command) {
   const passFds = sandboxFds(args);
   // Read the launch config before it is removed from the adapter's environment.
   const interpretersOn = process.env[INTERPRETERS_ENV] === "1";
+  // A sandbox launch's argv starts with the container runtime binary (docker, podman or container), which also runs the exec.
   const containerId = interpretersOn ? readContainerId(process.env) : null;
   const env = { ...process.env };
   delete env[LAUNCH_CONFIG_ENV];
@@ -45,7 +46,7 @@ if (!command) {
   let tracker: Tracker | null = null;
   if (interpretersOn) {
     const files = containerId
-      ? sandboxFileSource({ runtime: containerRuntime(command), containerId })
+      ? sandboxFileSource({ runtime: command, containerId })
       : hostFileSource(claudeStoreRoot(process.env, process.cwd()));
     tracker = new Tracker({ files, emit: (emission) => proxy.emit(emission) });
     interpreters.push(createClaudeLifecycle(tracker));

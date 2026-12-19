@@ -2,7 +2,7 @@ import { mkdirSync, mkdtempSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { containerRuntime, hostFileSource, sandboxFileSource, type FsOps, type Runner } from "../../src/interpreters/file-source";
+import { hostFileSource, sandboxFileSource, type FsOps, type Runner } from "../../src/interpreters/file-source";
 import { claudeStoreRoot, readContainerId } from "../../src/interpreters/launch-config";
 import { FileTail } from "../../src/interpreters/file-tail";
 import { settle } from "./fakes";
@@ -192,11 +192,14 @@ describe("sandboxFileSource", () => {
     expect(source.watch).toBeUndefined();
   });
 
-  it("picks the runtime from the adapter wrapper", () => {
-    expect(containerRuntime("docker")).toBe("docker");
-    expect(containerRuntime("/usr/local/bin/podman")).toBe("/usr/local/bin/podman");
-    expect(containerRuntime("/opt/aoe/wrapper.sh")).toBe("docker");
-    expect(containerRuntime("claude-agent-acp")).toBe("docker");
+  it("execs through the given runtime binary, such as Apple's `container`", async () => {
+    const calls: string[][] = [];
+    const run: Runner = async (argv) => {
+      calls.push(argv);
+      return { code: 0, stdout: Buffer.from("/s") };
+    };
+    await sandboxFileSource({ runtime: "container", containerId: "c1", run }).storeRoot();
+    expect(calls[0].slice(0, 3)).toEqual(["container", "exec", "c1"]);
   });
 });
 

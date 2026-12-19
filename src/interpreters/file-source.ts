@@ -4,7 +4,7 @@
 import { execFile } from "node:child_process";
 import * as fs from "node:fs";
 import * as fsp from "node:fs/promises";
-import { basename, join } from "node:path";
+import { join } from "node:path";
 
 export interface FileSource {
   /** Milliseconds between reads of a file that is not watched. */
@@ -112,11 +112,6 @@ export const execRunner: Runner = (argv) =>
       resolve({ code, stdout });
     });
   });
-
-/** `docker` or `podman` when the adapter wrapper is one of them, else `docker`. */
-export function containerRuntime(adapterCommand: string): string {
-  return ["docker", "podman"].includes(basename(adapterCommand)) ? adapterCommand : "docker";
-}
 
 const text = (buf: Buffer) => buf.toString("utf8").replace(/\n$/, "");
 
