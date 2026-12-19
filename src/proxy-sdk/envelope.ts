@@ -135,30 +135,56 @@ export function buildFrame(emission: Emission, key: string, anchor: number): Buf
   return Buffer.from(JSON.stringify(frame) + "\n");
 }
 
-/**
- * Removes `params.update._meta.aoe` from a session/update line, so an adapter cannot
- * forge primitives that core trusts as proxy-validated. Keeps the line's delimiter and
- * every other key; drops `_meta` when it ends up empty. Returns the line untouched when
- * there is nothing to strip.
- */
-export function stripAdapterAoe(line: Buffer): Buffer {
-  const { body, delimiter } = splitDelimiter(line);
-  let value: unknown;
-  try {
-    value = JSON.parse(body.toString("utf8"));
-  } catch {
-    return line;
-  }
-  const update = isObject(value) && isObject(value.params) ? value.params.update : undefined;
+/** Deletes `params.update._meta.aoe` from a session/update object, and `_meta` when that empties it. */
+function stripItem(item: unknown): boolean {
+  const update = isObject(item) && isObject(item.params) ? item.params.update : undefined;
   const meta = isObject(update) ? update._meta : undefined;
   if (!isObject(update) || !isObject(meta) || !("aoe" in meta)) {
-    return line;
+    return false;
   }
   delete meta.aoe;
   if (Object.keys(meta).length === 0) {
     delete update._meta;
   }
+  return true;
+}
+
+const isUpdate = (item: unknown): boolean => isObject(item) && item.method === "session/update";
+
+function parseBody(line: Buffer): { value: unknown; delimiter: Buffer } | null {
+  const { body, delimiter } = splitDelimiter(line);
+  try {
+    return { value: JSON.parse(body.toString("utf8")), delimiter };
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Removes `params.update._meta.aoe` from a session/update line, or from each
+ * session/update element of a top-level batch array (core splits those into single
+ * frames), so an adapter cannot forge primitives that core trusts as proxy-validated.
+ * Keeps the line's delimiter and every other key; drops `_meta` when it ends up empty.
+ * Returns the line untouched when there is nothing to strip.
+ */
+export function stripAdapterAoe(line: Buffer): Buffer {
+  const parsed = parseBody(line);
+  if (!parsed) {
+    return line;
+  }
+  const { value, delimiter } = parsed;
+  const items = Array.isArray(value) ? value.filter(isUpdate) : isUpdate(value) ? [value] : [];
+  // Not `some`: every item must be stripped.
+  if (!items.map(stripItem).includes(true)) {
+    return line;
+  }
   return Buffer.concat([Buffer.from(JSON.stringify(value)), delimiter]);
+}
+
+/** How many session/update elements a top-level batch array line holds; 0 for any other line. */
+export function batchUpdateCount(line: Buffer): number {
+  const value = parseBody(line)?.value;
+  return Array.isArray(value) ? value.filter(isUpdate).length : 0;
 }
 
 /** Type-sensitive id key: 1 and "1" differ. */

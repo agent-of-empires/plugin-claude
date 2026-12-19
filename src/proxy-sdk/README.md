@@ -1,6 +1,6 @@
 # ACP proxy SDK
 
-An inline stdio proxy between the aoe worker (the proxy's own stdin/stdout, NDJSON) and a spawned ACP adapter (stderr inherited). It relays both directions byte for byte, except that it strips `_meta.aoe` from adapter `session/update` frames (an adapter cannot forge primitives core trusts as proxy-validated). It only does four things: strip that key, add the `_meta.aoe.proxy` hello to the initialize result, run interpreters over agent-to-client frames, and manage leases. Contract: core `docs/development/internals/acp-primitive-contract.md`. The vendored schema (`schema/aoe-meta-v3.schema.json`) is pinned to core v1.29.0 (commit beca877475b1bc26eb7e474aa1d761ac3a4ee768).
+An inline stdio proxy between the aoe worker (the proxy's own stdin/stdout, NDJSON) and a spawned ACP adapter (stderr inherited). It relays both directions byte for byte, except that it strips `_meta.aoe` from adapter `session/update` frames, including an unterminated last line and the `session/update` elements of a batch array (an adapter cannot forge primitives core trusts as proxy-validated). It only does four things: strip that key, add the `_meta.aoe.proxy` hello to the initialize result, run interpreters over agent-to-client frames, and manage leases. Contract: core `docs/development/internals/acp-primitive-contract.md`. The vendored schema (`schema/aoe-meta-v3.schema.json`) is pinned to core v1.29.0 (commit beca877475b1bc26eb7e474aa1d761ac3a4ee768).
 
 ```ts
 import { createProxy } from "./proxy-sdk/index.js";

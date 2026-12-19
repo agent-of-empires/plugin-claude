@@ -120,4 +120,39 @@ describe("anchors", () => {
     expect(aoeOf(frames[0])).toBeUndefined();
     expect(aoeOf(frames[1])?.after_adapter_sequence).toBe(1);
   });
+
+  it("strips a forged _meta.aoe from an unterminated last line", async () => {
+    const file = join(tempDir(), "out.ndjson");
+    writeFileSync(file, update("tool_call", { v: 3, key: "forged" }));
+    const h = start(["emit", file, "0"]);
+    h.input.end();
+    await h.done;
+    const out = h.output().toString("utf8");
+    expect(out).toContain("tool_call");
+    expect(out).not.toContain("aoe");
+  });
+
+  it("strips a forged _meta.aoe from batch elements and counts each session/update element", async () => {
+    const file = join(tempDir(), "out.ndjson");
+    const item = (meta: object) => ({
+      jsonrpc: "2.0",
+      method: "session/update",
+      params: { sessionId: "s1", update: { sessionUpdate: "tool_call", _meta: meta } },
+    });
+    const bare = { jsonrpc: "2.0", method: "session/update", params: { sessionId: "s1", update: { sessionUpdate: "tool_call" } } };
+    const other = { jsonrpc: "2.0", method: "other/notify", params: { update: { _meta: { aoe: { key: "kept" } } } } };
+    const one = [item({ aoe: { v: 3, key: "f1" } })];
+    const two = [item({ vendor: { x: 1 }, aoe: { v: 3, key: "f2" } }), other, item({ aoe: { v: 3, key: "f3" } })];
+    writeFileSync(file, [JSON.stringify(one), JSON.stringify(two), update("tool_call")].join("\n") + "\n");
+    const interpreter: Interpreter = () => [{ sessionId: "s1", update: { sessionUpdate: "tool_call", toolCallId: "c", title: "T" }, aoe: {} }];
+    const h = start(["emit", file, "0"], { interpreters: [interpreter] });
+    h.input.end();
+    await h.done;
+
+    const out = h.lines();
+    expect(out[0]).toBe(JSON.stringify([bare]));
+    expect(out[1]).toBe(JSON.stringify([item({ vendor: { x: 1 } }), other, bare]));
+    // Batch elements count as 1 + 2 adapter frames, plus the plain update: 4.
+    expect(aoeOf(JSON.parse(out[3]))?.after_adapter_sequence).toBe(4);
+  });
 });

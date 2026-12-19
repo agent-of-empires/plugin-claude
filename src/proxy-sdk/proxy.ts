@@ -1,11 +1,12 @@
 // Inline stdio ACP proxy: relays NDJSON between the worker (this process's
 // stdin/stdout) and a spawned adapter, byte for byte, except for the proxy hello
-// on the initialize result and the frames interpreters and leases emit.
+// on the initialize result, the frames interpreters and leases emit, and the
+// `_meta.aoe` strip on adapter session/update frames.
 
 import { spawn, type ChildProcessByStdio } from "node:child_process";
 import type { Readable, Writable } from "node:stream";
 import { constants } from "node:os";
-import { KeyGenerator, buildFrame, idKey, injectHello, isObject, stripAdapterAoe } from "./envelope.js";
+import { KeyGenerator, batchUpdateCount, buildFrame, idKey, injectHello, isObject, stripAdapterAoe } from "./envelope.js";
 import { LeaseManager } from "./leases.js";
 import { LineSplitter, splitDelimiter } from "./lines.js";
 import { TRACE_ENV, openTrace, type Trace } from "./trace.js";
@@ -63,6 +64,11 @@ function parse(line: Buffer): Record<string, unknown> | null {
   } catch {
     return null;
   }
+}
+
+function hasAoe(value: Record<string, unknown>): boolean {
+  const update = isObject(value.params) ? value.params.update : undefined;
+  return isObject(update) && isObject(update._meta) && "aoe" in update._meta;
 }
 
 export class Proxy {
@@ -271,8 +277,9 @@ export class Proxy {
       child.stdout.on("end", () => {
         const rest = agentSplitter.end();
         if (rest) {
-          // Not a complete frame: forward it untouched and emit nothing after it.
-          this.writeToWorker(rest);
+          // Not a complete frame, but core's line reader still delivers it, so it is
+          // stripped too. Emit nothing after it.
+          this.writeToWorker(stripAdapterAoe(rest));
           this.sealed = true;
         }
       });
@@ -346,13 +353,21 @@ export class Proxy {
         // Adapter frames never carry proxy primitives: strip any `_meta.aoe` they forge.
         // Interpreters still see the adapter's original frame below.
         this.adapterCount += 1;
-        out = stripAdapterAoe(line);
+        if (hasAoe(value)) {
+          out = stripAdapterAoe(line);
+        }
       } else if (!("method" in value)) {
         const key = idKey(value.id);
         if (key && this.pendingInitialize.delete(key) && isObject(value.result) && !("error" in value)) {
           out = injectHello(line, this.opts.pluginId);
         }
       }
+    }
+    if (!value) {
+      // A batch array is split by core into single frames: strip and count each one.
+      // Arrays never reach interpreters.
+      this.adapterCount += batchUpdateCount(line);
+      out = stripAdapterAoe(line);
     }
     this.writeToWorker(out);
     if (!value) {
