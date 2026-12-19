@@ -125,6 +125,9 @@ export function createClaudeLifecycle(tracker: Tracker, now: () => number = Date
         }
         // Shown with the monitor badge, as both are off-turn work that reports back later.
         const started = tracker.open({ sessionId, taskId, toolCallId });
+        if (!started) {
+          return [];
+        }
         started.aoe.monitor = { description: null };
         return [started];
       }
@@ -136,7 +139,8 @@ export function createClaudeLifecycle(tracker: Tracker, now: () => number = Date
         }
         const name = text(response.workflowName) ?? "Workflow";
         const transcriptDir = typeof response.transcriptDir === "string" ? response.transcriptDir : "";
-        return [tracker.open({ sessionId, taskId, toolCallId, workflow: { runId, name, transcriptDir } })];
+        const started = tracker.open({ sessionId, taskId, toolCallId, workflow: { runId, name, transcriptDir } });
+        return started ? [started] : [];
       }
       case "TaskStop": {
         const taskId = text(response.task_id);

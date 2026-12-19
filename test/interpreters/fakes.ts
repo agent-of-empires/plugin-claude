@@ -15,6 +15,7 @@ export class FakeFiles implements FileSource {
   readonly listeners = new Set<() => void>();
   readonly real = new Map<string, string>();
   watching = true;
+  close?: () => void;
   /** Lookups that fail instead of answering, as a failed `docker exec` or EACCES would. */
   failing = { storeRoot: false, find: false, stat: false };
 

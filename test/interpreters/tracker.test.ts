@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { Tracker, TASK_TTL_MS } from "../../src/interpreters/tracker";
+import { MAX_OPEN, Tracker, TASK_TTL_MS } from "../../src/interpreters/tracker";
 import type { Emission } from "../../src/proxy-sdk/index";
 import { FakeFiles, STORE, expectValid, settle } from "./fakes";
 
@@ -35,7 +35,7 @@ describe("Tracker", () => {
   });
 
   it("returns the started emission and renews it every ttl/2", async () => {
-    const started = tracker.open(launch);
+    const started = tracker.open(launch)!;
     expect(expectValid(started)).toMatchObject({ background_task: { id: "t-1", state: "started", ttl_ms: TASK_TTL_MS } });
     expect(started.update).toEqual({ sessionUpdate: "tool_call_update", toolCallId: "toolu_1" });
     expect(emitted).toEqual([]);
@@ -102,6 +102,36 @@ describe("Tracker", () => {
     expect(emitted).toHaveLength(1);
   });
 
+  it("ignores a launch beyond MAX_OPEN, with no emission and no tailer, until an end frees a slot", async () => {
+    for (let i = 0; i < MAX_OPEN; i += 1) {
+      expect(tracker.open({ ...launch, taskId: `t-${i}` })).not.toBeNull();
+    }
+    await settle();
+    const tailers = files.listeners.size;
+    expect(tracker.open({ ...launch, taskId: "extra" })).toBeNull();
+    await settle();
+    expect(files.listeners.size).toBe(tailers);
+    expect(emitted).toEqual([]);
+    // Renewing one that is open is not a new launch.
+    expect(tracker.open({ ...launch, taskId: "t-0" })).not.toBeNull();
+    expect(tracker.end(SESSION, "t-0", { status: "stopped" })).not.toBeNull();
+    expect(tracker.open({ ...launch, taskId: "extra" })).not.toBeNull();
+  });
+
+  it("counts a workflow run against MAX_OPEN as well as its task", () => {
+    for (let i = 0; i < MAX_OPEN - 1; i += 1) {
+      tracker.open({ ...launch, taskId: `t-${i}` });
+    }
+    expect(tracker.open({ ...launch, taskId: "wf", workflow: { runId: "wf_1", name: "w", transcriptDir: DIR } })).toBeNull();
+    expect(tracker.open({ ...launch, taskId: "plain" })).not.toBeNull();
+  });
+
+  it("dispose closes the file source", () => {
+    files.close = vi.fn();
+    tracker.dispose();
+    expect(files.close).toHaveBeenCalledOnce();
+  });
+
   it("end() is the one dedupe point: a stop then a notification emits one end", async () => {
     tracker.open(launch);
     const stopped = tracker.end(SESSION, "t-1", { status: "stopped" });
@@ -117,7 +147,7 @@ describe("Tracker", () => {
 
     it("starts with the task, reports journal progress and ends with the task", async () => {
       files.put(`${DIR}/journal.jsonl`, '{"type":"started","agentId":"a1"}\n{"type":"started","agentId":"a2"}\n{"type":"result","agentId":"a1"}\n');
-      const started = tracker.open(wf);
+      const started = tracker.open(wf)!;
       expect(expectValid(started)).toMatchObject({
         background_task: { id: "wfgxmundi", state: "started", ttl_ms: TASK_TTL_MS },
         workflow_run: { id: "wf_1", state: "started", ttl_ms: TASK_TTL_MS, progress: { label: "drafts" } },
