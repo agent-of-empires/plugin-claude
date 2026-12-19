@@ -252,6 +252,22 @@ describe("followTask", () => {
     expect(ended).toEqual([{ status: "completed", exitCode: undefined }]);
   });
 
+  it("keeps its offset across a transient error instead of applying the lookback again", async () => {
+    files.put(TRANSCRIPT, '{"type":"user"}\n');
+    follow();
+    await settle();
+    files.failing = { storeRoot: true, find: true, stat: true };
+    // The notification is written during the outage, with more than the lookback after it.
+    files.append(TRANSCRIPT, notificationLine("t-1", "completed") + '{"type":"user"}\n'.repeat(Math.ceil((LIVE_LOOKBACK_BYTES * 2) / 16)));
+    files.fire();
+    await settle(10_000);
+    expect(ended).toEqual([]);
+    files.failing = { storeRoot: false, find: false, stat: false };
+    await settle(2000);
+    expect(gone).toBe(0);
+    expect(ended).toEqual([{ status: "completed", exitCode: undefined }]);
+  });
+
   it("polls when no watcher can be installed", async () => {
     files.watching = false;
     files.put(TRANSCRIPT, "");

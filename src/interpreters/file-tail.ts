@@ -34,6 +34,8 @@ const EMPTY = Buffer.alloc(0);
 
 export class FileTail {
   private path: string | null = null;
+  /** The file the offset belongs to. A transient error keeps it; a different file or a vanished one starts over. */
+  private attached: string | null = null;
   private unwatch: (() => void) | null = null;
   private timer: ReturnType<typeof setTimeout> | null = null;
   private busy = false;
@@ -86,14 +88,11 @@ export class FileTail {
     }
   }
 
-  /** Forgets the file, so the next poll looks for it again from the start. */
+  /** Forgets the watch, so the next poll looks for the file again. The offset stays: the lookback applies to the first attach only. */
   private drop(): void {
     this.unwatch?.();
     this.unwatch = null;
     this.path = null;
-    this.offset = 0;
-    this.carry = EMPTY;
-    this.skipping = false;
   }
 
   private async poll(): Promise<void> {
@@ -118,14 +117,20 @@ export class FileTail {
             delay = NOT_FOUND_RETRY_MS;
             break;
           }
-          if (this.opts.lookback !== undefined) {
-            const size = (await this.opts.files.stat(path)) ?? 0;
-            if (this.stopped) {
-              return;
+          if (path !== this.attached) {
+            this.offset = 0;
+            this.carry = EMPTY;
+            this.skipping = false;
+            if (this.opts.lookback !== undefined) {
+              const size = (await this.opts.files.stat(path)) ?? 0;
+              if (this.stopped) {
+                return;
+              }
+              this.offset = Math.max(0, size - this.opts.lookback);
+              // Starting inside the file lands mid-line.
+              this.skipping = this.offset > 0;
             }
-            this.offset = Math.max(0, size - this.opts.lookback);
-            // Starting inside the file lands mid-line.
-            this.skipping = this.offset > 0;
+            this.attached = path;
           }
           this.path = path;
           try {
@@ -158,6 +163,8 @@ export class FileTail {
     const { files } = this.opts;
     const size = await files.stat(path);
     if (size === null) {
+      // The file is gone: whatever appears next is a new file.
+      this.attached = null;
       this.drop();
       return;
     }
