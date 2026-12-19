@@ -46,7 +46,10 @@ schema 3).
   execs `node -- proxy.js` so Node does not read `--env-file /dev/fd/9` itself. The
   npm `bin` entry runs `proxy.js` directly and is not safe for sandboxed launches
   on macOS.
-- Trace: `AOE_ACP_PROXY_TRACE=<path>` writes unredacted prompts and responses to `<path>` and `<path>.client`, so delete them after use. Two launches that share a path truncate each other's files, so use one path per launch. See `src/proxy-sdk/README.md`.
+- Trace: `AOE_ACP_PROXY_TRACE=<path>` writes unredacted prompts and responses to
+  `<path>` and `<path>.client`, so delete them after use. Two launches that share a
+  path truncate each other's files, so use one path per launch. See
+  `src/proxy-sdk/README.md`.
 - Measured p95 latency and RSS: not yet measured.
 - Costs of declaring a proxy (core `docs/plugin-api.md`, v1.30.0): an agent row
   that declares a proxy is not probed, so its model and mode catalog stays empty
