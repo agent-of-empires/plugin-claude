@@ -1,8 +1,20 @@
-// The proxy registers no interpreter on Agent or subagent frames: they must reach
-// the host byte for byte, with no `_meta.aoe` added, so core's own Claude parsing
-// yields the same events as without the proxy.
-import { describe, expect, it } from "vitest";
-import { start } from "./harness";
+// The shipped claude-proxy registers no interpreter on Agent or subagent frames: they must
+// reach the host byte for byte, with no `_meta.aoe` added, so core's own Claude parsing
+// yields the same events as without the proxy. Runs the built entrypoint (run `npm run build`
+// first); the `echo` adapter mode pipes stdin to stdout, so no initialize hello is involved.
+import { spawn } from "node:child_process";
+import { existsSync } from "node:fs";
+import { fileURLToPath } from "node:url";
+import { beforeAll, describe, expect, it } from "vitest";
+
+const PROXY = fileURLToPath(new URL("../../.aoe-build/dist/proxy.js", import.meta.url));
+const ACP_ADAPTER = fileURLToPath(new URL("./fixtures/adapter.mjs", import.meta.url));
+
+beforeAll(() => {
+  if (!existsSync(PROXY)) {
+    throw new Error("missing .aoe-build/dist/proxy.js: run `npm run build` first");
+  }
+});
 
 const frame = (sessionId: string, update: Record<string, unknown>): string =>
   JSON.stringify({ jsonrpc: "2.0", method: "session/update", params: { sessionId, update } });
@@ -62,10 +74,21 @@ const RFD = [
 ];
 
 async function relay(raw: string): Promise<{ out: string; frames: Record<string, unknown>[] }> {
-  const h = start(["echo"]);
-  h.input.end(raw);
-  expect(await h.done).toBe(0);
-  return { out: h.output().toString("utf8"), frames: h.frames() };
+  const child = spawn(process.execPath, [PROXY, process.execPath, ACP_ADAPTER, "echo"], { stdio: ["pipe", "pipe", "inherit"] });
+  const chunks: Buffer[] = [];
+  child.stdout.on("data", (chunk: Buffer) => chunks.push(chunk));
+  child.stdin.end(raw);
+  const code = await new Promise<number | null>((resolve, reject) => {
+    child.on("error", reject);
+    child.on("close", resolve);
+  });
+  expect(code).toBe(0);
+  const out = Buffer.concat(chunks).toString("utf8");
+  const frames = out
+    .split("\n")
+    .filter((l) => l.trim() !== "")
+    .map((l) => JSON.parse(l) as Record<string, unknown>);
+  return { out, frames };
 }
 
 function hasAoeMeta(value: unknown): boolean {
