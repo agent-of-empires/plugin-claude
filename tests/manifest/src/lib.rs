@@ -274,13 +274,13 @@ provider_versions = [">=1.0.0"]
         }
     }
 
-    /// The pinned host accepts API 52, so the shipped manifest must validate cleanly there.
+    /// The pinned host (API 53) accepts API 52 manifests, so the shipped manifest must validate cleanly there.
     #[test]
     fn manifest_validates_against_pinned_host() {
         let manifest: PluginManifest = toml::from_str(MANIFEST)
             .expect("plugin manifest must parse against the pinned AoE schema");
         if let Err(error) = manifest.validate() {
-            panic!("the manifest must validate against the released API 52 host: {error:?}");
+            panic!("the manifest must validate against the API 53 host as an API 52 manifest: {error:?}");
         }
         assert_eq!(manifest.api_version, 52);
         assert_eq!(manifest.id.to_string(), "agent-of-empires.claude");
