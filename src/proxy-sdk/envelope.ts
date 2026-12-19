@@ -173,8 +173,9 @@ function parseBody(line: Buffer): { value: unknown; delimiter: Buffer } | null {
 
 /**
  * Removes `_meta.aoe` from the update (object or positional params) of a session/update line, or from each
- * session/update element of a top-level batch array (core splits those into single
- * frames), so an adapter cannot forge primitives that core trusts as proxy-validated.
+ * session/update element of a top-level batch array (core's process runner drops those
+ * on the session path, so this is defense in depth and batch elements are not counted),
+ * so an adapter cannot forge primitives that core trusts as proxy-validated.
  * Keeps the line's delimiter and every other key; drops `_meta` when it ends up empty.
  * Returns the line untouched when there is nothing to strip.
  */
