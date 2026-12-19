@@ -6,7 +6,7 @@
 import { spawn, type ChildProcessByStdio } from "node:child_process";
 import type { Readable, Writable } from "node:stream";
 import { constants } from "node:os";
-import { KeyGenerator, buildFrame, hasRawValueKey, idKey, injectHello, isObject, sessionUpdateOf, stripAdapterAoe } from "./envelope.js";
+import { KeyGenerator, buildFrame, hasRawValueKey, idKey, injectHello, isObject, parseBody, sessionUpdateOf, stripAdapterAoe } from "./envelope.js";
 import { LeaseManager } from "./leases.js";
 import { LineSplitter, splitDelimiter } from "./lines.js";
 import { TRACE_ENV, openTrace, type Trace } from "./trace.js";
@@ -280,7 +280,7 @@ export class Proxy {
           // Not a complete frame, but core's line reader still delivers it, so it is
           // stripped too. Emit nothing after it.
           const tail = parse(rest);
-          const out = tail ? this.vet(rest, tail) : this.strip(rest);
+          const out = tail ? this.vet(rest, tail) : this.vetBatch(rest);
           if (out && !this.failure) {
             this.writeToWorker(out);
           }
@@ -367,14 +367,45 @@ export class Proxy {
     }
     // Core's serde also decodes a sequence-form update, whose 4th element is `_meta`, and
     // the strip only reads an object update, so fail the run rather than forward it.
-    const upd = sessionUpdateOf(value.params);
-    if (upd !== undefined && upd !== null && !isObject(upd)) {
-      this.fail(new Error("adapter session/update update is not an object"));
+    if (this.hasNonObjectUpdate(value)) {
       return null;
     }
     // Adapter frames never carry proxy primitives: strip any `_meta.aoe` they forge.
     if (!hasAoe(value)) {
       return line;
+    }
+    const out = this.strip(line);
+    return this.failure ? null : out;
+  }
+
+  /** Fails the run and returns true when a session/update's update is neither an object nor null. */
+  private hasNonObjectUpdate(value: Record<string, unknown>): boolean {
+    const upd = sessionUpdateOf(value.params);
+    if (upd === undefined || upd === null || isObject(upd)) {
+      return false;
+    }
+    this.fail(new Error("adapter session/update update is not an object"));
+    return true;
+  }
+
+  /**
+   * Validates a top-level batch array like vet validates a single frame: a serde_json raw value key anywhere,
+   * or a session/update element whose update is not an object, fails the run (null). Otherwise the elements
+   * are stripped. Lines that are not JSON arrays pass through untouched.
+   */
+  private vetBatch(line: Buffer): Buffer | null {
+    const parsed = parseBody(line);
+    if (!parsed || !Array.isArray(parsed.value)) {
+      return line;
+    }
+    if (hasRawValueKey(parsed.value)) {
+      this.fail(new Error("adapter frame has a serde_json raw value key"));
+      return null;
+    }
+    for (const item of parsed.value) {
+      if (isObject(item) && item.method === "session/update" && this.hasNonObjectUpdate(item)) {
+        return null;
+      }
     }
     const out = this.strip(line);
     return this.failure ? null : out;
@@ -420,8 +451,12 @@ export class Proxy {
     }
     if (!value) {
       // Core's process runner drops a top-level array line without counting it, so the
-      // elements are stripped but not counted. Arrays never reach interpreters.
-      out = this.strip(line);
+      // elements are validated and stripped but not counted. Arrays never reach interpreters.
+      const vetted = this.vetBatch(line);
+      if (!vetted) {
+        return;
+      }
+      out = vetted;
     }
     this.writeToWorker(out);
     if (!value) {

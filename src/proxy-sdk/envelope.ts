@@ -154,7 +154,7 @@ const RAW_VALUE_PREFIX = "$serde_json::private::";
  * string value, which `JSON.parse` leaves in place, so the two would read different frames. The walk is
  * iterative so deep nesting cannot overflow the stack.
  */
-export function hasRawValueKey(value: Record<string, unknown>): boolean {
+export function hasRawValueKey(value: unknown): boolean {
   const stack: unknown[] = [value];
   while (stack.length > 0) {
     const node = stack.pop();
@@ -190,7 +190,7 @@ function stripItem(item: unknown): boolean {
 
 const isUpdate = (item: unknown): boolean => isObject(item) && item.method === "session/update";
 
-function parseBody(line: Buffer): { value: unknown; delimiter: Buffer } | null {
+export function parseBody(line: Buffer): { value: unknown; delimiter: Buffer } | null {
   const { body, delimiter } = splitDelimiter(line);
   try {
     return { value: JSON.parse(body.toString("utf8")), delimiter };

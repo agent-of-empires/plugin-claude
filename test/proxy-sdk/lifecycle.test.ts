@@ -186,6 +186,29 @@ describe("child lifecycle", () => {
     });
   });
 
+  describe("when an adapter batch array has an invalid element", () => {
+    const meta = `{"aoe":{"v":3,"key":"x"}}`;
+    const seq = `["agent_message_chunk",{"type":"text","text":"x"},null,${meta}]`;
+    const note = (params: string) => `{"jsonrpc":"2.0","method":"session/update","params":${params}}`;
+    const ok = note('{"sessionId":"s","update":{"sessionUpdate":"agent_message_chunk"}}');
+
+    it.each([
+      ["a raw value key", `[${ok},{"a":{"$serde_json::private::RawValue":"{}"}}]`, /raw value key/],
+      ["a sequence-form update", `[${ok},${note(`{"sessionId":"s","update":${seq}}`)}]`, /update is not an object/],
+    ])("rejects run() and forwards nothing from a batch with %s", async (_name, line, error) => {
+      for (const content of [`{"ok":1}\n${line}\n{"after":1}\n`, `{"ok":1}\n${line}`]) {
+        const file = join(tempDir(), "out.ndjson");
+        writeFileSync(file, content);
+        const h = start(["emit", file, "0"]);
+        h.input.end();
+        await expect(h.done).rejects.toThrow(error);
+        expect(h.output().toString("utf8")).not.toContain("aoe");
+        expect(h.output().toString("utf8")).not.toContain("private");
+        expect(h.output().toString("utf8")).not.toContain("after");
+      }
+    });
+  });
+
   it("rejects acquire after run() has resolved", async () => {
     const h = start(["eof"]);
     h.input.end();
