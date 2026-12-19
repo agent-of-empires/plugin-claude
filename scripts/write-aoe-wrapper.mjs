@@ -1,3 +1,4 @@
+/* global process, console */
 // Generate plugin-relative launchers (claude-worker, claude-proxy) under .aoe-build/node/bin that pin the
 // build-time node binary, so Agent of Empires can launch them without the
 // daemon's PATH deciding which node (or whether any) is found. Run as the last

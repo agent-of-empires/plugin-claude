@@ -1,3 +1,4 @@
+/* global process, console, setTimeout, clearTimeout */
 // Added latency and peak RSS of claude-proxy: relays N timestamped session/update lines
 // from a fixture adapter through the launcher and through a direct pipe (alternating
 // rounds, pooled per arm), then reports the per-percentile difference. RSS comes from a
