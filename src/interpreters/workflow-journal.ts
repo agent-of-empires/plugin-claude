@@ -42,7 +42,12 @@ export async function journalPath(files: FileSource, transcriptDir: string): Pro
   if (!dir.startsWith(prefix)) {
     throw new Rejected("transcript directory outside the Claude store");
   }
-  return `${dir}/journal.jsonl`;
+  // The journal itself may be a symlink out of the store.
+  const journal = await files.realpath(`${dir}/journal.jsonl`);
+  if (journal !== null && !journal.startsWith(prefix)) {
+    throw new Rejected("journal outside the Claude store");
+  }
+  return journal ?? `${dir}/journal.jsonl`;
 }
 
 export interface JournalFollow {

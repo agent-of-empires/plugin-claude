@@ -110,6 +110,17 @@ describe("followJournal", () => {
     }
   });
 
+  it("does not follow a journal.jsonl that is a symlink out of the store", async () => {
+    files.put(JOURNAL, STARTED_A1 + "\n");
+    files.put("/elsewhere/journal.jsonl", STARTED_A1 + "\n");
+    files.real.set(JOURNAL, "/elsewhere/journal.jsonl");
+    follow();
+    await settle(5000);
+    expect(progress).toEqual([]);
+    expect(files.reads).toEqual([]);
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
   it("stops on dispose: no timer, no watcher, no further progress", async () => {
     files.put(JOURNAL, STARTED_A1 + "\n");
     const tail = follow();
