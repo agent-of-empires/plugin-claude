@@ -88,6 +88,25 @@ describe("child lifecycle", () => {
     expect(() => h.proxy.leases.acquire({ sessionId: "s", kind: "busy", ttlMs: 1000 })).toThrow(/closed/);
   });
 
+  describe("when stripping an adapter frame throws", () => {
+    // JSON.parse accepts this depth but JSON.stringify throws RangeError, so the strip fails.
+    const deep = "[".repeat(20000) + "]".repeat(20000);
+    const update = `{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"s","update":{"_meta":{"aoe":{"x":1}},"deep":${deep}}}}`;
+
+    it.each([
+      ["a terminated line", `{"ok":1}\n${update}\n`],
+      ["an unterminated last line", `{"ok":1}\n${update}`],
+    ])("rejects run(), kills the adapter and forwards nothing from %s", async (_name, content) => {
+      const file = join(tempDir(), "out.ndjson");
+      writeFileSync(file, content);
+      const h = start(["emit", file, "0"]);
+      h.input.end();
+      await expect(h.done).rejects.toThrow(/call stack/);
+      expect(h.output().toString("utf8")).not.toContain("deep");
+      expect(h.output().toString("utf8")).not.toContain("aoe");
+    });
+  });
+
   it("rejects acquire after run() has resolved", async () => {
     const h = start(["eof"]);
     h.input.end();

@@ -279,7 +279,7 @@ export class Proxy {
         if (rest) {
           // Not a complete frame, but core's line reader still delivers it, so it is
           // stripped too. Emit nothing after it.
-          this.writeToWorker(stripAdapterAoe(rest));
+          this.writeToWorker(this.strip(rest));
           this.sealed = true;
         }
       });
@@ -337,6 +337,16 @@ export class Proxy {
     this.outWriter.write(buf).catch((err: Error) => this.fail(err));
   }
 
+  /** Strips adapter `_meta.aoe`. A throw (for example a too deeply nested value) fails the run; the unstripped line is never forwarded. */
+  private strip(line: Buffer): Buffer {
+    try {
+      return stripAdapterAoe(line);
+    } catch (err) {
+      this.fail(err instanceof Error ? err : new Error(String(err)));
+      return Buffer.alloc(0);
+    }
+  }
+
   private trackInitialize(line: Buffer): void {
     const value = parse(line);
     const key = value && value.method === "initialize" ? idKey(value.id) : null;
@@ -354,7 +364,7 @@ export class Proxy {
         // Interpreters still see the adapter's original frame below.
         this.adapterCount += 1;
         if (hasAoe(value)) {
-          out = stripAdapterAoe(line);
+          out = this.strip(line);
         }
       } else if (!("method" in value)) {
         const key = idKey(value.id);
@@ -366,7 +376,7 @@ export class Proxy {
     if (!value) {
       // Core's process runner drops a top-level array line without counting it, so the
       // elements are stripped but not counted. Arrays never reach interpreters.
-      out = stripAdapterAoe(line);
+      out = this.strip(line);
     }
     this.writeToWorker(out);
     if (!value) {
