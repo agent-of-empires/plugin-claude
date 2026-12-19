@@ -119,6 +119,7 @@ scripts/
   write-aoe-wrapper.mjs generates the plugin-relative launchers
   bench-proxy.mjs      added latency and peak RSS of claude-proxy (CI parity job)
 test/                  worker-contract and framing tests
+test/interpreters/     interpreter, tailer and tracker tests
 test/e2e/              install smoke and proxy-hello lint-stream check against the pinned aoe release (npm run test:e2e)
 tests/aoe-pin.toml     the single core pin (version + rev)
 tests/parity/          parity case list
