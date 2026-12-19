@@ -57,6 +57,7 @@ describe("claude lifecycle interpreter", () => {
       expect(interpret(metadata("tc-1", "Bash", { stdout: "ok" }))).toEqual([]);
       expect(interpret(metadata("tc-1", "Bash", { backgroundTaskId: "" }))).toEqual([]);
       expect(interpret(metadata("tc-1", "Bash", { backgroundTaskId: 7 }))).toEqual([]);
+      expect(interpret(metadata("tc-1", "Bash", { backgroundTaskId: " " }))).toEqual([]);
     });
 
     it("reads only metadata-only updates (update_events.rs:640-660)", () => {
@@ -99,6 +100,7 @@ describe("claude lifecycle interpreter", () => {
       expect(interpret(metadata("tc-2", "TaskStop", { message: "No task found", task_id: "b21uzuute" }))).toEqual([]);
       expect(interpret(metadata("tc-2", "TaskStop", { message: "Successfully stopped task: x" }))).toEqual([]);
       expect(interpret(metadata("tc-2", "TaskStop", { task_id: "b21uzuute" }))).toEqual([]);
+      expect(interpret(metadata("tc-2", "TaskStop", { ...stopped, task_id: " " }))).toEqual([]);
     });
   });
 
@@ -131,6 +133,8 @@ describe("claude lifecycle interpreter", () => {
     it("emits nothing for the negatives", () => {
       expect(interpret(metadata("toolu_1", "Workflow", without("taskId")))).toEqual([]);
       expect(interpret(metadata("toolu_1", "Workflow", without("runId")))).toEqual([]);
+      expect(interpret(metadata("toolu_1", "Workflow", { ...launched, taskId: " " }))).toEqual([]);
+      expect(interpret(metadata("toolu_1", "Workflow", { ...launched, runId: " " }))).toEqual([]);
       expect(interpret(metadata("toolu_1", "Workflow", without("status")))).toEqual([]);
       expect(interpret(frame({ sessionUpdate: "tool_call_update", _meta: { claudeCode: { toolName: "Workflow", toolResponse: launched } } }))).toEqual([]);
     });
