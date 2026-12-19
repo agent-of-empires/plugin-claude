@@ -92,11 +92,13 @@ export function createClaudeLifecycle(tracker: Tracker, now: () => number = Date
       const mark = `${tool}:${toolCallId}`;
       if (tool === "ScheduleWakeup" && !armed.has(mark)) {
         const secs = delaySeconds(raw);
-        const at = secs === null ? NaN : now() + secs * 1000;
-        // RFC 3339 has four-digit years; core refuses a wake time it cannot represent.
-        if (at <= MAX_WAKE_MS) {
-          remember(armed, mark, true);
-          return out({ wakeup: { at: new Date(at).toISOString(), reason: typeof raw.reason === "string" ? raw.reason : null } });
+        if (secs !== null) {
+          const at = now() + secs * 1000;
+          // RFC 3339 has four-digit years; core refuses a wake time it cannot represent.
+          if (at <= MAX_WAKE_MS) {
+            remember(armed, mark, true);
+            return out({ wakeup: { at: new Date(at).toISOString(), reason: typeof raw.reason === "string" ? raw.reason : null } });
+          }
         }
       } else if (tool === "Monitor" && !armed.has(mark)) {
         // The adapter's initial tool call carries empty args, which must not arm it.

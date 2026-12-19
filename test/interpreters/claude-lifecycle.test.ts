@@ -170,6 +170,11 @@ describe("claude lifecycle interpreter", () => {
       }
     });
 
+    it("emits nothing for an invalid delay and does not mark the call armed", () => {
+      expect(interpret(call("t1", "ScheduleWakeup", { delaySeconds: "soon" }))).toEqual([]);
+      expect(only(retitled("t1", args)).aoe.wakeup?.at).toBe("2026-12-19T10:10:00.000Z");
+    });
+
     it("takes the title from the initial tool call when the update has none, and arms once per call", () => {
       expect(interpret(call("t1", "ScheduleWakeup", {}))).toEqual([]);
       expect(only(retitled("t1", args)).aoe.wakeup?.at).toBe("2026-12-19T10:10:00.000Z");
