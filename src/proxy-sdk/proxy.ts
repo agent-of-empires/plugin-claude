@@ -280,8 +280,9 @@ export class Proxy {
           // Not a complete frame, but core's line reader still delivers it, so it is
           // stripped too. Emit nothing after it.
           const tail = parse(rest);
-          if (!tail || !this.rejectRawValueKey(tail)) {
-            this.writeToWorker(this.strip(rest));
+          const out = tail ? this.vet(rest, tail) : this.strip(rest);
+          if (out && !this.failure) {
+            this.writeToWorker(out);
           }
           this.sealed = true;
         }
@@ -350,13 +351,33 @@ export class Proxy {
     }
   }
 
-  /** Fails the run on a serde_json raw value key (see hasRawValueKey): the frame is never forwarded. */
-  private rejectRawValueKey(value: Record<string, unknown>): boolean {
-    if (!hasRawValueKey(value)) {
-      return false;
+  /**
+   * Validates one parsed adapter line and returns the bytes to forward, or null after failing the run (the
+   * line is then never forwarded). Shared by complete lines and the unterminated last line so the checks
+   * cannot diverge: a serde_json raw value key anywhere (see hasRawValueKey), a session/update whose update
+   * is not an object, then the `_meta.aoe` strip.
+   */
+  private vet(line: Buffer, value: Record<string, unknown>): Buffer | null {
+    if (hasRawValueKey(value)) {
+      this.fail(new Error("adapter frame has a serde_json raw value key"));
+      return null;
     }
-    this.fail(new Error("adapter frame has a serde_json raw value key"));
-    return true;
+    if (value.method !== "session/update") {
+      return line;
+    }
+    // Core's serde also decodes a sequence-form update, whose 4th element is `_meta`, and
+    // the strip only reads an object update, so fail the run rather than forward it.
+    const upd = sessionUpdateOf(value.params);
+    if (upd !== undefined && upd !== null && !isObject(upd)) {
+      this.fail(new Error("adapter session/update update is not an object"));
+      return null;
+    }
+    // Adapter frames never carry proxy primitives: strip any `_meta.aoe` they forge.
+    if (!hasAoe(value)) {
+      return line;
+    }
+    const out = this.strip(line);
+    return this.failure ? null : out;
   }
 
   private trackInitialize(line: Buffer): void {
@@ -370,26 +391,13 @@ export class Proxy {
   private agentLine(line: Buffer): void {
     const value = parse(line);
     let out = line;
-    if (value && this.rejectRawValueKey(value)) {
-      return;
-    }
     if (value) {
+      const vetted = this.vet(line, value);
+      if (!vetted) {
+        return;
+      }
+      out = vetted;
       if (value.method === "session/update") {
-        // Core's serde also decodes a sequence-form update, whose 4th element is `_meta`, and
-        // the strip only reads an object update, so fail the run rather than forward it.
-        const upd = sessionUpdateOf(value.params);
-        if (upd !== undefined && upd !== null && !isObject(upd)) {
-          this.fail(new Error("adapter session/update update is not an object"));
-          return;
-        }
-        // Adapter frames never carry proxy primitives: strip any `_meta.aoe` they forge.
-        // Interpreters still see the adapter's original frame below.
-        if (hasAoe(value)) {
-          out = this.strip(line);
-          if (this.failure) {
-            return;
-          }
-        }
         // Core counts only notifications that carry an update, so decide on the bytes it receives:
         // a rewritten line can differ from the original (`1e400` becomes `null`).
         let forwarded: Record<string, unknown> | null = value;

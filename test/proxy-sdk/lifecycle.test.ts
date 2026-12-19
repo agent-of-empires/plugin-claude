@@ -125,6 +125,16 @@ describe("child lifecycle", () => {
       expect(h.output().toString("utf8")).not.toContain("after");
     });
 
+    it("rejects run() and forwards nothing from an unterminated last line", async () => {
+      const file = join(tempDir(), "out.ndjson");
+      writeFileSync(file, `{"ok":1}\n${frame(`{"sessionId":"s","update":${seq}}`)}`);
+      const h = start(["emit", file, "0"]);
+      h.input.end();
+      await expect(h.done).rejects.toThrow(/update is not an object/);
+      expect(h.output().toString("utf8")).not.toContain("aoe");
+      expect(h.output().toString("utf8")).not.toContain("agent_message_chunk");
+    });
+
     it("still forwards an object update and a null update", async () => {
       const file = join(tempDir(), "out.ndjson");
       const object = frame('{"sessionId":"s","update":{"sessionUpdate":"agent_message_chunk"}}');
