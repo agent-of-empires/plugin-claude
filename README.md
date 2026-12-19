@@ -32,6 +32,14 @@ relays the adapter's stream byte for byte and adds the `_meta.aoe.proxy` hello t
 the initialize result (plugin id `agent-of-empires.claude`, protocol 1, primitive
 schema 3).
 
+Async `Agent` and subagent frames are not interpreted by the plugin: the proxy
+relays them untouched and adds no `_meta.aoe` to them. Core tracks child sessions
+through the ACP subagents RFD (`subagent_update`) and still parses the legacy
+`_meta.claudeCode` async launch itself; its transcript tailer runs only without RFD
+support. The plugin has no output-file tailer, because the v3 `background_task`
+primitive has no progress field. Reopen this if core adds a progress primitive or
+drops its own tailer.
+
 - Argv: `claude-proxy <adapter command> [adapter args...]`. There is no `--`
   separator. With no adapter command it prints a usage line and exits 2.
 - Env: `AOE_PROXY_LAUNCH_CONFIG` is removed from the adapter's environment.
