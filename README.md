@@ -5,8 +5,9 @@ Claude Code integration plugin for Agent of Empires
 An [Agent of Empires](https://github.com/agent-of-empires/agent-of-empires)
 plugin. It declares a runtime worker that speaks JSON-RPC 2.0 over
 newline-delimited JSON on stdio. The worker is a no-op for now: it answers every
-request with `-32601`. It also takes over the bundled `claude` ACP agent behind a
-proxy, `claude-proxy` (see below).
+request with `-32601`. It claims the bundled `claude` terminal tool, declaring its
+launch, hooks and trust data in the manifest, and takes over the bundled `claude`
+ACP agent behind a proxy, `claude-proxy` (see below).
 
 ## Install into Agent of Empires
 
@@ -46,7 +47,7 @@ schema 3).
   npm `bin` entry runs `proxy.js` directly and is not safe for sandboxed launches
   on macOS.
 - Measured p95 latency and RSS: not yet measured.
-- Costs of declaring a proxy (core `docs/plugin-api.md`, v1.29.0): an agent row
+- Costs of declaring a proxy (core `docs/plugin-api.md`, v1.30.0): an agent row
   that declares a proxy is not probed, so its model and mode catalog stays empty
   until a real session runs; the bundled disk import of Claude conversations is
   not offered; and `aoe session import --structured` refuses it.
@@ -54,7 +55,7 @@ schema 3).
 ## Layout
 
 ```
-aoe-plugin.toml        the manifest (runtime worker, claude ACP takeover)
+aoe-plugin.toml        the manifest (runtime worker, claude tool launch/hooks/trust, ACP takeover)
 package.json           build + dev tooling (tsc, eslint, vitest)
 tsconfig.json
 src/

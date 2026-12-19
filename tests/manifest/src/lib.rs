@@ -1,6 +1,9 @@
 #[cfg(test)]
 mod tests {
-    use aoe_plugin_api::agent_integration::AcpFailurePolicy;
+    use aoe_plugin_api::agent_integration::{
+        AcpFailurePolicy, AgentHookIdentityField, AgentHookStatus, AgentTrustLocation,
+        AgentTrustSandbox, AgentTrustValue, AgentYoloDeclaration,
+    };
     use aoe_plugin_api::PluginManifest;
     use std::collections::BTreeSet;
 
@@ -75,6 +78,102 @@ mod tests {
             .capabilities
             .iter()
             .any(|cap| cap.as_str() == "acp.agent.provide"));
+    }
+
+    /// The plugin claims the `claude` terminal tool: launch, trust and hook data.
+    #[test]
+    fn shipped_manifest_declares_claude_launch_hooks_and_trust() {
+        use AgentHookIdentityField::SessionId;
+        use AgentHookStatus::{Idle, Running, Waiting};
+
+        let manifest: PluginManifest = toml::from_str(MANIFEST).expect("manifest must parse");
+        assert_declarations(&manifest, &["claude"]);
+        let claude = manifest
+            .agent_integrations
+            .first()
+            .expect("the manifest must declare the claude agent integration");
+        assert_eq!(claude.command.as_deref(), Some("claude"));
+
+        let launch = claude.launch.as_ref().expect("claude needs a launch table");
+        assert_eq!(launch.oneshot_flag.as_deref(), Some("-p"));
+        assert_eq!(launch.model_flag.as_deref(), Some("--model"));
+        assert_eq!(launch.session_name_flag.as_deref(), Some("--name"));
+        assert_eq!(launch.oneshot_cheap_model.as_deref(), Some("haiku"));
+        assert_eq!(
+            launch.instruction_flag.as_deref(),
+            Some("--append-system-prompt {}")
+        );
+        assert_eq!(launch.send_keys_enter_delay_ms, Some(150));
+        assert_eq!(
+            launch.ready_markers,
+            [
+                "shift+tab to cycle",
+                "manual mode on",
+                "for shortcuts",
+                "for agents"
+            ]
+        );
+        assert_eq!(
+            launch.yolo,
+            Some(AgentYoloDeclaration::Flag {
+                flag: "--dangerously-skip-permissions".to_string()
+            })
+        );
+        assert_eq!(
+            launch
+                .container_env
+                .get("CLAUDE_CONFIG_DIR")
+                .map(String::as_str),
+            Some("/root/.claude")
+        );
+
+        let trust = claude.trust.as_ref().expect("claude needs a trust table");
+        assert_eq!(trust.file, ".claude.json");
+        assert_eq!(trust.location, AgentTrustLocation::ConfigDirOrHome);
+        assert_eq!(
+            trust.config_dir_env_var.as_deref(),
+            Some("CLAUDE_CONFIG_DIR")
+        );
+        assert_eq!(trust.pointer, "/projects/{path}/hasTrustDialogAccepted");
+        assert_eq!(trust.value, AgentTrustValue::Bool(true));
+        assert_eq!(trust.sandbox, AgentTrustSandbox::Always);
+
+        let hooks = claude.hooks.as_ref().expect("claude needs a hooks table");
+        assert_eq!(hooks.settings_rel_path, ".claude/settings.json");
+        assert_eq!(
+            hooks.config_dir_env_var.as_deref(),
+            Some("CLAUDE_CONFIG_DIR")
+        );
+        let events: Vec<_> = hooks
+            .events
+            .iter()
+            .map(|e| (e.event.as_str(), e.matcher.as_deref(), e.status))
+            .collect();
+        assert_eq!(
+            events,
+            [
+                ("SessionStart", None, None),
+                ("PreToolUse", None, Some(Running)),
+                ("PostToolUse", Some("AskUserQuestion"), Some(Running)),
+                ("UserPromptSubmit", None, Some(Running)),
+                ("Stop", None, Some(Idle)),
+                ("StopFailure", None, Some(Idle)),
+                (
+                    "Notification",
+                    Some("permission_prompt|elicitation_dialog|agent_needs_input"),
+                    Some(Waiting)
+                ),
+                (
+                    "Notification",
+                    Some("idle_prompt|agent_completed"),
+                    Some(Idle)
+                ),
+                ("ElicitationResult", None, Some(Running)),
+            ]
+        );
+        assert_eq!(hooks.events[0].identity_field, Some(SessionId));
+        assert_eq!(hooks.events[3].identity_field, Some(SessionId));
+        assert_eq!(hooks.events[1].waiting_tools, ["AskUserQuestion"]);
     }
 
     /// The built launcher cannot be asserted here; the path must stay plugin-relative.
@@ -156,15 +255,15 @@ provider_versions = [">=1.0.0"]
         }
     }
 
-    /// The pinned host accepts API 46, so the shipped manifest must validate cleanly there.
+    /// The pinned host accepts API 52, so the shipped manifest must validate cleanly there.
     #[test]
     fn manifest_validates_against_pinned_host() {
         let manifest: PluginManifest = toml::from_str(MANIFEST)
             .expect("plugin manifest must parse against the pinned AoE schema");
         if let Err(error) = manifest.validate() {
-            panic!("the manifest must validate against the released API 46 host: {error:?}");
+            panic!("the manifest must validate against the released API 52 host: {error:?}");
         }
-        assert_eq!(manifest.api_version, 46);
+        assert_eq!(manifest.api_version, 52);
         assert_eq!(manifest.id.to_string(), "agent-of-empires.claude");
         assert!(manifest.commands.is_empty());
         assert!(manifest.settings.is_empty());
