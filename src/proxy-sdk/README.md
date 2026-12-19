@@ -65,4 +65,4 @@ Both files are mode 0600. A trace failure is fatal: `run()` rejects and the adap
 Warnings:
 
 - The trace is not redacted. Both files hold the full prompts and responses as plain text. Enable it only when you accept that, and delete both files afterwards.
-- Both files are opened with `w`, so a launch truncates any existing file at those paths. Two launches that share a trace path truncate each other's files. Use a distinct path per launch.
+- Both files are opened with `w`, so a launch truncates any existing file at those paths. Two launches truncate each other's files when any of their files overlap, so pick paths where neither the file nor its `.client` companion matches another launch's (`trace` and `trace.client` collide).

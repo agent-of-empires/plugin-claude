@@ -47,8 +47,9 @@ schema 3).
   npm `bin` entry runs `proxy.js` directly and is not safe for sandboxed launches
   on macOS.
 - Trace: `AOE_ACP_PROXY_TRACE=<path>` writes unredacted prompts and responses to
-  `<path>` and `<path>.client`, so delete them after use. Two launches that share a
-  path truncate each other's files, so use one path per launch. See
+  `<path>` and `<path>.client`, so delete them after use. Two launches truncate each
+  other's files when any of their files overlap, so pick paths where neither the file
+  nor its `.client` companion matches another launch's (`trace` and `trace.client` collide). See
   `src/proxy-sdk/README.md`.
 - Measured p95 latency and RSS: not yet measured.
 - Costs of declaring a proxy (core `docs/plugin-api.md`, v1.30.0): an agent row
