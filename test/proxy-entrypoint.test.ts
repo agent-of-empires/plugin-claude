@@ -259,6 +259,18 @@ describe("claude-proxy", () => {
       expect(relayed).toEqual(lines(direct.stdout));
     });
 
+    it("starts nothing for a session/load replay, and relays the stream unchanged", async () => {
+      const runtime = fakeRuntime("docker");
+      const load = { jsonrpc: "2.0", id: 2, method: "session/load", params: { sessionId: "s1", cwd: "/w", mcpServers: [] } };
+      const input = [JSON.stringify(load), JSON.stringify(prompt)];
+      const direct = await run(runtime, ["adapter"], { env: envFor(), input, endOnId: 3 });
+      const proxied = await run(process.execPath, [PROXY, runtime, "adapter"], { env: envFor({ AOE_CLAUDE_INTERPRETERS: "1" }), input, endOnId: 3 });
+      const started = tasks(proxied).filter((f) => f.params?.update?._meta?.aoe?.background_task?.state === "started");
+      expect(started.map((f) => f.params?.update?.toolCallId)).toEqual(["tc-live"]);
+      expect(lines(direct.stdout).some((l) => l.includes("tc-replay"))).toBe(true);
+      expect(lines(proxied.stdout).filter((l) => !JSON.parse(l).params?.update?._meta?.aoe)).toEqual(lines(direct.stdout));
+    });
+
     it("disposes the tracker when the adapter exits, with the flag only", async () => {
       const runtime = fakeRuntime("docker");
       const argv = ["--import", pathToFileURL(DISPOSE_SPY).href, PROXY, runtime, "adapter"];

@@ -14,6 +14,7 @@
 
 import { isObject } from "../proxy-sdk/envelope.js";
 import type { AoePrimitives, Emission, Frame, Interpreter } from "../proxy-sdk/index.js";
+import type { LoadWindow } from "./load-window.js";
 import { carrier, type Tracker } from "./tracker.js";
 
 /** Tool titles and ids seen so far, bounded. */
@@ -52,19 +53,22 @@ function metadataOnly(update: Record<string, unknown>): boolean {
 /**
  * Side effect: a launch calls `tracker.open`, which starts the tailers that end
  * the task and renews its lease. `now` is the clock, in epoch milliseconds.
+ * While `loadWindow` says a session is loading, its frames are a replay of old
+ * tool calls: they emit nothing and open no task (core drops them too).
  */
-export function createClaudeLifecycle(tracker: Tracker, now: () => number = Date.now): Interpreter {
+export function createClaudeLifecycle(tracker: Tracker, now: () => number = Date.now, loadWindow?: LoadWindow): Interpreter {
   const titles = new Map<string, string>();
   const armed = new Map<string, true>();
 
   return (frame: Frame): Emission[] => {
     const { value } = frame;
+    loadWindow?.onAgentFrame(value);
     if (value.method !== "session/update" || !isObject(value.params)) {
       return [];
     }
     const sessionId = text(value.params.sessionId);
     const update = value.params.update;
-    if (!sessionId || !isObject(update)) {
+    if (!sessionId || !isObject(update) || loadWindow?.isLoading(sessionId)) {
       return [];
     }
     const kind = update.sessionUpdate;

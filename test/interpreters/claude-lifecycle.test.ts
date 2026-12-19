@@ -1,6 +1,7 @@
 // Fixtures ported from core's raw_input.rs and update_events.rs tests. Each case notes the core event it yields.
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createClaudeLifecycle } from "../../src/interpreters/claude-lifecycle";
+import { LoadWindow } from "../../src/interpreters/load-window";
 import { Tracker } from "../../src/interpreters/tracker";
 import type { Emission, Frame } from "../../src/proxy-sdk/index";
 import { FakeFiles, STORE, expectValid, settle } from "./fakes";
@@ -215,5 +216,37 @@ describe("claude lifecycle interpreter", () => {
     expect(out).toHaveLength(1);
     expect(expectValid(out[0])).toMatchObject({ background_task: { id: "t-1", state: "ended", status: "completed", exit_code: 0 } });
     live.dispose();
+  });
+
+  describe("session/load replay (core: load_replay_drops_monitor_and_wakeup_arms)", () => {
+    const loadRequest = JSON.stringify({ jsonrpc: "2.0", id: 7, method: "session/load", params: { sessionId: SESSION, cwd: "/w", mcpServers: [] } });
+    const response = (id: number): Frame => {
+      const value = { jsonrpc: "2.0", id, result: {} };
+      return { value, raw: Buffer.from(JSON.stringify(value)) };
+    };
+    const replayed = () => [
+      call("old-wake", "ScheduleWakeup", { delaySeconds: 60, reason: "old" }),
+      call("old-mon", "Monitor", { description: "old monitor" }),
+      metadata("old-bash", "Bash", { stdout: "", backgroundTaskId: "bg-old" }),
+      metadata("old-wf", "Workflow", { status: "async_launched", taskId: "wf-old", runId: "run-old", workflowName: "w", transcriptDir: "" }),
+    ];
+
+    it("emits nothing and opens no task inside the window, and emits normally after the response", async () => {
+      const window = new LoadWindow();
+      interpret = createClaudeLifecycle(tracker, () => NOW, window);
+      window.onClientLine(loadRequest);
+      for (const f of replayed()) {
+        expect(interpret(f)).toEqual([]);
+      }
+      await settle();
+      expect(files.listeners.size).toBe(0);
+      expect(vi.getTimerCount()).toBe(0);
+      // The replay of another session is not affected.
+      expect(interpret(frame({ sessionUpdate: "tool_call", toolCallId: "o", title: "Monitor", rawInput: { description: "x" } }, "other"))).toHaveLength(1);
+
+      expect(interpret(response(7))).toEqual([]);
+      expect(only(call("new-wake", "ScheduleWakeup", { delaySeconds: 60 })).aoe.wakeup).toBeDefined();
+      expect(expectValid(only(metadata("new-bash", "Bash", { stdout: "", backgroundTaskId: "bg-new" }))).background_task).toMatchObject({ id: "bg-new", state: "started" });
+    });
   });
 });
