@@ -42,12 +42,13 @@ export async function journalPath(files: FileSource, transcriptDir: string): Pro
   if (!dir.startsWith(prefix)) {
     throw new Rejected("transcript directory outside the Claude store");
   }
-  // The journal itself may be a symlink out of the store.
+  // The journal itself may be a symlink out of the store. While it is absent there is
+  // no verified target to follow, so the next poll resolves it again.
   const journal = await files.realpath(`${dir}/journal.jsonl`);
   if (journal !== null && !journal.startsWith(prefix)) {
     throw new Rejected("journal outside the Claude store");
   }
-  return journal ?? `${dir}/journal.jsonl`;
+  return journal;
 }
 
 export interface JournalFollow {
@@ -83,8 +84,15 @@ export function followJournal(opts: JournalFollow): FileTail {
     onScanned: () => {
       if (dirty) {
         dirty = false;
-        // The contract forbids `completed` above `total`.
-        opts.onProgress({ completed: Math.min(results.size, started.size), total: started.size });
+        // Only an agent that started can complete (the contract forbids `completed` above `total`);
+        // a result that arrived before its start counts once the start is read.
+        let completed = 0;
+        for (const id of results) {
+          if (started.has(id)) {
+            completed += 1;
+          }
+        }
+        opts.onProgress({ completed, total: started.size });
       }
     },
   });

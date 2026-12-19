@@ -69,6 +69,37 @@ describe("followJournal", () => {
     expect(progress).toEqual([{ completed: 0, total: 0 }]);
   });
 
+  it("counts a result only for an agent that started", async () => {
+    files.put(JOURNAL, STARTED_A2 + "\n" + RESULT_A1 + "\n");
+    follow();
+    await settle();
+    expect(progress).toEqual([{ completed: 0, total: 1 }]);
+  });
+
+  it("counts a result that arrives before its start once the start is read", async () => {
+    files.put(JOURNAL, RESULT_A1 + "\n");
+    follow();
+    await settle();
+    files.append(JOURNAL, STARTED_A1 + "\n");
+    files.fire();
+    await settle(100);
+    expect(progress).toEqual([
+      { completed: 0, total: 0 },
+      { completed: 1, total: 1 },
+    ]);
+  });
+
+  it("does not attach to a journal path before the journal exists", async () => {
+    files.put(`${DIR}/other.txt`, "x");
+    follow();
+    await settle(5000);
+    expect(files.reads).toEqual([]);
+    expect(files.listeners.size).toBe(0);
+    files.put(JOURNAL, STARTED_A1 + "\n");
+    await settle(2000);
+    expect(progress).toEqual([{ completed: 0, total: 1 }]);
+  });
+
   it("accepts only plain agent ids", async () => {
     const id = (agentId: string) => JSON.stringify({ type: "started", agentId });
     files.put(JOURNAL, [id("ok_1-A"), id("a/b"), id("a b"), id(""), id("x".repeat(129)), id("y".repeat(128))].join("\n") + "\n");
