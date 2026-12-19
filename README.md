@@ -56,7 +56,7 @@ drops its own tailer.
   Claude's transcript under `CLAUDE_CONFIG_DIR` (else `~/.claude`), or inside the
   container for a sandbox launch. It is off because core still parses Claude's own
   `_meta` on a proxied stream and would emit each of these twice. The flag goes away
-  once core gates that parsing on `is_proxied()`.
+  once core gates both that parsing and `spawn_task_tailer` on `is_proxied()`.
 - Fds: fd 9 is passed to the adapter at the same number only when the adapter
   argv has `--env-file /dev/fd/9` or `--env-file=/dev/fd/9` (the sandbox
   contract). A bare `/dev/fd/9` passes nothing, and no other extra fd is passed.
