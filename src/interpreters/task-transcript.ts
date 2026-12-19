@@ -8,7 +8,7 @@
 
 import type { TaskOutcome } from "../proxy-sdk/index.js";
 import { isObject } from "../proxy-sdk/envelope.js";
-import { FileTail } from "./file-tail.js";
+import { FileTail, Rejected } from "./file-tail.js";
 import type { FileSource } from "./file-source.js";
 
 export interface TaskEnd {
@@ -135,27 +135,32 @@ export interface TaskFollow {
   taskId: string;
   toolCallId: string;
   onEnd(end: TaskEnd): void;
+  /** Tracking was given up: the transcript cannot be found, so the end will never be seen. */
+  onGone(): void;
 }
 
 /**
  * Follows the transcript from its start, so a task that already ended (a
  * resumed or replayed one) ends at once. Stops at the first terminal
- * notification. Null when the session id cannot name a transcript.
+ * notification. As in core, a task start implies the session already ran a tool,
+ * so a transcript that cannot be found is not trackable: `onGone` is called
+ * once and the tail stops.
  */
-export function followTask(opts: TaskFollow): FileTail | null {
-  if (!validSessionId(opts.sessionId)) {
-    return null;
-  }
+export function followTask(opts: TaskFollow): FileTail {
   const tail = new FileTail({
     files: opts.files,
     resolve: async () => {
-      let store: string;
+      let path: string | null = null;
       try {
-        store = await opts.files.storeRoot();
+        path = await findSessionTranscript(opts.files, await opts.files.storeRoot(), opts.sessionId);
       } catch {
-        return null;
+        // Not found, as far as tracking goes.
       }
-      return findSessionTranscript(opts.files, store, opts.sessionId);
+      if (path === null) {
+        opts.onGone();
+        throw new Rejected("transcript not found");
+      }
+      return path;
     },
     onLine: (line) => {
       const end = terminalNotification(line.toString("utf8"), opts.taskId, opts.toolCallId);

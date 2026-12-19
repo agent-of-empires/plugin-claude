@@ -96,7 +96,7 @@ describe("tail resources", () => {
     const dir = mkdtempSync(join(tmpdir(), "tail-"));
     const path = join(dir, "t.jsonl");
     writeFileSync(path, "one\ntwo\n");
-    const watchers = () => process.getActiveResourcesInfo().filter((r) => r === "FSWatcher").length;
+    const watchers = () => process.getActiveResourcesInfo().filter((r) => r === "FSEventWrap").length;
     const before = watchers();
     const lines: string[] = [];
     const files = hostFileSource(dir);

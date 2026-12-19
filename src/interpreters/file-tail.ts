@@ -42,9 +42,12 @@ export class FileTail {
 
   constructor(private readonly opts: FileTailOptions) {}
 
-  /** Reads from offset 0, so what was written before the start is seen too. */
+  /**
+   * Reads from offset 0, so what was written before the start is seen too. The
+   * first read is deferred, so a caller's own emissions come before any of the tail's.
+   */
   start(): void {
-    void this.poll();
+    queueMicrotask(() => void this.poll());
   }
 
   stop(): void {

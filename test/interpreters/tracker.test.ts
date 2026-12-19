@@ -91,6 +91,17 @@ describe("Tracker", () => {
     expect(emitted.map((e) => e.aoe.background_task)).toEqual([{ id: "t-1", state: "ended", status: "completed" }]);
   });
 
+  it("ends a task with no status when its transcript cannot be found, after the started frame", async () => {
+    files.contents.clear();
+    tracker.open(launch);
+    expect(emitted).toEqual([]);
+    await settle();
+    expect(emitted).toHaveLength(1);
+    expect(expectValid(emitted[0]).background_task).toEqual({ id: "t-1", state: "ended" });
+    await settle(TASK_TTL_MS * 2);
+    expect(emitted).toHaveLength(1);
+  });
+
   it("end() is the one dedupe point: a stop then a notification emits one end", async () => {
     tracker.open(launch);
     const stopped = tracker.end(SESSION, "t-1", { status: "stopped" });
@@ -141,14 +152,15 @@ describe("Tracker", () => {
   describe("stops following", () => {
     it("closeSession and dispose clear every timer and watcher, and emit nothing", async () => {
       tracker.open(launch);
+      files.put(`${STORE}/projects/-enc/other.jsonl`, "");
       tracker.open({ ...launch, sessionId: "other", taskId: "t-9" });
       await settle();
-      expect(files.listeners.size).toBeGreaterThan(0);
+      expect(files.listeners.size).toBe(2);
       tracker.closeSession(SESSION);
       const left = files.listeners.size;
       tracker.dispose();
       expect(files.listeners.size).toBe(0);
-      expect(left).toBeLessThanOrEqual(1);
+      expect(left).toBe(1);
       expect(vi.getTimerCount()).toBe(0);
       await settle(TASK_TTL_MS * 3);
       expect(emitted).toEqual([]);
