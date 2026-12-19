@@ -36,6 +36,7 @@ if (!command) {
   // The tracker emits through the proxy, which is built after it: `proxy` is only read once a task runs.
   const interpreters: Interpreter[] = [];
   let tracker: Tracker | null = null;
+  let sniff: ((chunk: Buffer) => void) | null = null;
   if (interpretersOn) {
     const files = containerId
       ? // Read the env args now: the adapter is not running yet, so the env file's fd is still unread.
@@ -45,7 +46,8 @@ if (!command) {
     // A session/load makes the adapter replay old tool calls, which must not start anything. This
     // listener runs before the proxy's own on the same stdin and changes nothing about the relay.
     const loadWindow = new LoadWindow();
-    process.stdin.on("data", sniffLines((line) => loadWindow.onClientLine(line)));
+    sniff = sniffLines((line) => loadWindow.onClientLine(line));
+    process.stdin.on("data", sniff);
     interpreters.push(createClaudeLifecycle(tracker, Date.now, loadWindow));
   }
   const proxy = createProxy({
@@ -70,5 +72,10 @@ if (!command) {
   } finally {
     // The tailers and renewal timers stop with the session.
     tracker?.dispose();
+    if (sniff) {
+      // The listener left stdin flowing: a failed start never attaches the proxy's own, so nothing else lets the process exit.
+      process.stdin.off("data", sniff);
+      process.stdin.pause();
+    }
   }
 }
