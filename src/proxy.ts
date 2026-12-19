@@ -4,11 +4,12 @@
 // with no `--` separator. It relays the adapter's ACP stream byte for byte and adds
 // the proxy hello to the initialize result.
 
+import { buildInterpreters } from "./interpreters.js";
+import { LAUNCH_CONFIG_ENV, readLaunchConfig } from "./launch-config.js";
 import { sandboxFds } from "./proxy-fds.js";
 import { createProxy } from "./proxy-sdk/index.js";
 
 const PLUGIN_ID = "agent-of-empires.claude";
-const LAUNCH_CONFIG_ENV = "AOE_PROXY_LAUNCH_CONFIG";
 
 const [command, ...args] = process.argv.slice(2);
 if (!command) {
@@ -16,6 +17,7 @@ if (!command) {
   process.exitCode = 2;
 } else {
   const passFds = sandboxFds(args);
+  const launch = readLaunchConfig(process.env);
   const env = { ...process.env };
   delete env[LAUNCH_CONFIG_ENV];
   try {
@@ -23,7 +25,7 @@ if (!command) {
       pluginId: PLUGIN_ID,
       command,
       args,
-      interpreters: [],
+      interpreters: buildInterpreters(launch),
       env,
       // The sandbox hands its env file over as fd 9 (`--env-file /dev/fd/9`): pass it
       // through at the same number, and only then. Node holds its own fds 3..10 on macOS.
