@@ -120,6 +120,12 @@ export const execRunner: Runner = (argv, signal) =>
     });
   });
 
+/**
+ * Shell prefix for the lookups: stats `$1` through links (as `find` and `read` do) into `$out`, and exits 0
+ * with no output only when the path is missing. Any other failure (a permission error) exits 1.
+ */
+const STAT_OR_ABSENT = 'out=$(LC_ALL=C stat -L -c %s -- "$1" 2>&1) || { case $out in *"No such file"*|*"Not a directory"*) exit 0;; esac; exit 1; }; ';
+
 const text = (buf: Buffer) => buf.toString("utf8").replace(/\n$/, "");
 
 /** The output of a lookup command, which rejects when the command failed. */
@@ -195,7 +201,7 @@ export function sandboxFileSource(opts: { runtime: string; containerId: string; 
       return (await lookup(exec("sh", "-c", script, "sh", dir, leaf))) || null;
     },
     async stat(path) {
-      const out = await lookup(exec("sh", "-c", '[ -e "$1" ] || exit 0; stat -c %s -- "$1"', "sh", path));
+      const out = await lookup(exec("sh", "-c", `${STAT_OR_ABSENT}printf %s "$out"`, "sh", path));
       if (out === "") {
         return null;
       }
@@ -206,11 +212,11 @@ export function sandboxFileSource(opts: { runtime: string; containerId: string; 
       return size;
     },
     async read(path, offset, length) {
-      const { code, stdout } = await exec("sh", "-c", 'tail -c +"$1" -- "$2" | head -c "$3"', "sh", String(offset + 1), path, String(length));
+      const { code, stdout } = await exec("sh", "-c", 'exec 3<"$2" || exit 1; tail -c +"$1" <&3 | head -c "$3"', "sh", String(offset + 1), path, String(length));
       return code === 0 ? stdout : null;
     },
     async realpath(path) {
-      return (await lookup(exec("sh", "-c", '[ -e "$1" ] || exit 0; realpath -- "$1"', "sh", path))) || null;
+      return (await lookup(exec("sh", "-c", `${STAT_OR_ABSENT}realpath -- "$1"`, "sh", path))) || null;
     },
   };
 }
