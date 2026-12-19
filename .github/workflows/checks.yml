@@ -28,12 +28,8 @@ jobs:
         run: cargo test --locked --manifest-path tests/manifest/Cargo.toml
 
   node:
-    name: Lint, type-check, test (${{ matrix.os }})
-    runs-on: ${{ matrix.os }}
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [ubuntu-latest, macos-latest]
+    name: Lint, type-check, test
+    runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
         with:
@@ -47,12 +43,8 @@ jobs:
       - run: npm test
 
   parity:
-    name: Parity smoke (${{ matrix.os }})
-    runs-on: ${{ matrix.os }}
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [ubuntu-latest, macos-latest]
+    name: Parity smoke
+    runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v7
@@ -63,5 +55,22 @@ jobs:
           node-version: "22"
       - run: npm ci
       - run: npm run build
+      - run: npm run test:e2e
+      - run: node scripts/bench-proxy.mjs
+
+  macos:
+    name: Test (macos)
+    runs-on: macos-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: "22"
+      - run: npm ci
+      - run: npm run build
+      - run: npm test
       - run: npm run test:e2e
       - run: node scripts/bench-proxy.mjs
