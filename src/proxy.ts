@@ -16,8 +16,8 @@ const PLUGIN_ID = "agent-of-empires.claude";
 const LAUNCH_CONFIG_ENV = "AOE_PROXY_LAUNCH_CONFIG";
 // The Claude interpreters are off unless this is "1". Core still parses Claude's own
 // `_meta` on a proxied stream and would emit every background task, wakeup and monitor
-// a second time. Remove the flag, and register the interpreters always, once core gates
-// that parsing on `is_proxied()` (tracked in plugin-claude issue #10).
+// a second time. Removing the flag, and registering the interpreters always, is a
+// follow-up once core gates that parsing on `is_proxied()`.
 const INTERPRETERS_ENV = "AOE_CLAUDE_INTERPRETERS";
 
 const [command, ...args] = process.argv.slice(2);
