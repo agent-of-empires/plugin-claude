@@ -28,7 +28,7 @@ function remember<V>(map: Map<string, V>, key: string, value: V): void {
   }
 }
 
-const text = (value: unknown): string | null => (typeof value === "string" && value !== "" ? value : null);
+const text = (value: unknown): string | null => (typeof value === "string" && value.trim() !== "" ? value : null);
 
 const MAX_WAKE_MS = Date.UTC(9999, 11, 31, 23, 59, 59, 999);
 
