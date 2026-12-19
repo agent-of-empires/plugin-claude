@@ -140,8 +140,9 @@ describe("followTask", () => {
     await settle();
     expect(ended).toEqual([{ status: "killed", exitCode: undefined }]);
     const read = files.reads.reduce((sum, r) => sum + Math.min(r.length, content.length - r.offset), 0);
-    expect(files.reads[0].offset).toBe(content.length - LIVE_LOOKBACK_BYTES);
-    expect(read).toBeLessThanOrEqual(LIVE_LOOKBACK_BYTES);
+    // The window starts one byte early, to tell a partial first line from a whole one.
+    expect(files.reads[0].offset).toBe(content.length - LIVE_LOOKBACK_BYTES - 1);
+    expect(read).toBeLessThanOrEqual(LIVE_LOOKBACK_BYTES + 1);
     expect(files.listeners.size).toBe(0);
   });
 

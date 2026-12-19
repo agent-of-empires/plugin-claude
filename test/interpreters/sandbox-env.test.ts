@@ -56,9 +56,9 @@ describe("claudeStoreFromArgs Docker rules", () => {
     expect(claudeStoreFromArgs([...head, "--env-file", file, "-e", "CLAUDE_CONFIG_DIR=/override", "c1"], "c1", {})).toBe("/override");
   });
 
-  it("reads a bare key and an indented key in an env file", () => {
+  it("reads a bare key and an indented key in an env file (a value is not trimmed, so a leading space makes it relative to -w)", () => {
     expect(claudeStoreFromArgs([...head, "--env-file", envFile("CLAUDE_CONFIG_DIR\n"), "c1"], "c1", { CLAUDE_CONFIG_DIR: "/from-env" })).toBe("/from-env");
-    expect(claudeStoreFromArgs([...head, "--env-file", envFile("  \tCLAUDE_CONFIG_DIR= /spaced\r\n"), "c1"], "c1", {})).toBe(" /spaced");
+    expect(claudeStoreFromArgs([...head, "--env-file", envFile("  \tCLAUDE_CONFIG_DIR= /spaced\r\n"), "c1"], "c1", {})).toBe("/work/ /spaced");
   });
 });
 
