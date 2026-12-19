@@ -58,14 +58,13 @@ platforms = ["linux", "macos"]
 # written by scripts/write-aoe-wrapper.mjs.
 # Interim cost: while this plugin claims the terminal tool, new claude sessions get no
 # --resume/--session-id and no conversation id capture (not declarable at API 52; tracked
-# in #3 and core #5313/#5314), and no sandbox mounts (tracked in #4). Existing sandboxed
-# claude sessions with a recorded conversation also break: the declaration replaces the
-# native Claude config mount at /root/.claude with a staged directory holding only
-# settings.json, while the bundled --resume route is kept, so the old conversation and
-# credentials are not available in the container (needs core and #4). Hook installation
-# also becomes strict under a plugin declaration: a malformed ~/.claude/settings.json now
-# fails the hook install instead of being read as empty (the bundled fallback is
-# non-strict). Do not feature or release the plugin before #3 and #4 land.
+# in #3 and core #5313/#5314), and no sandbox mounts (tracked in #4). Every sandboxed claude
+# launch gets a staged config directory at /root/.claude holding only the AoE hooks and the
+# trust record (the host ~/.claude files are not copied), and existing sandboxed sessions with
+# a bundled resume binding also cannot resume (needs core and #4). Hook installation also
+# becomes strict under a plugin declaration: a malformed ~/.claude/settings.json now fails the
+# hook install instead of being read as empty (the bundled fallback is non-strict). Do not
+# feature or release the plugin before #3 and #4 land.
 [[agent_integrations]]
 tool = "claude"
 display_name = "Claude Code"
