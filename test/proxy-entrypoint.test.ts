@@ -1,6 +1,6 @@
 // claude-proxy end to end: spawns the built entrypoint (run `npm run build` first).
 import { execFileSync, spawn } from "node:child_process";
-import { closeSync, existsSync, mkdtempSync, openSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { closeSync, existsSync, fstatSync, mkdtempSync, openSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -165,6 +165,24 @@ describe("claude-proxy", () => {
         fds: { 9: fd },
       });
       expect(JSON.parse(lines(out.stdout)[0]).fd9).toBe("SANDBOX_VAR=1\n");
+    } finally {
+      closeSync(fd);
+    }
+  });
+
+  // Compares dev:ino, not "fd 9 is closed": the adapter's own Node can hold an unrelated fd 9 on some platforms.
+  it.each([
+    ["no env-file arg", ["--flag"]],
+    ["a bare /dev/fd/9 arg", ["/dev/fd/9"]],
+  ])("does not pass fd 9 to the adapter without --env-file /dev/fd/9 (%s)", async (_name, extra) => {
+    const file = join(dir, "fd9-negative.env");
+    writeFileSync(file, "SANDBOX_VAR=1\n");
+    const fd = openSync(file, "r");
+    try {
+      const { dev, ino } = fstatSync(fd);
+      const out = await run(LAUNCHER, [process.execPath, "--", PROBE, ...extra], { fds: { 9: fd } });
+      const { fd9Stat } = JSON.parse(lines(out.stdout)[0]) as { fd9Stat: { dev: number; ino: number } | null };
+      expect(fd9Stat === null || fd9Stat.dev !== dev || fd9Stat.ino !== ino).toBe(true);
     } finally {
       closeSync(fd);
     }
