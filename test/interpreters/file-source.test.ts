@@ -1,9 +1,9 @@
 import { getEventListeners } from "node:events";
-import { mkdirSync, mkdtempSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, mkdtempSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { hostFileSource, MAX_CONCURRENT_EXECS, sandboxFileSource, type FsOps, type Runner } from "../../src/interpreters/file-source";
+import { hostFileSource, execRunner, MAX_CONCURRENT_EXECS, sandboxFileSource, type FsOps, type Runner } from "../../src/interpreters/file-source";
 import { claudeStoreRoot, readContainerId } from "../../src/interpreters/launch-config";
 import { FileTail } from "../../src/interpreters/file-tail";
 import { settle } from "./fakes";
@@ -186,6 +186,42 @@ describe("sandboxFileSource", () => {
     await expect(source.realpath("/f")).rejects.toThrow();
     await expect(source.find("/d", "l")).rejects.toThrow();
     await expect(fake({ sh: { stdout: "not a number" } }).source.stat("/f")).rejects.toThrow();
+  });
+
+  describe("lookup scripts run by a real shell", () => {
+    // The runner drops `<runtime> exec <container>` and runs the command here.
+    const source = () => sandboxFileSource({ runtime: "docker", containerId: "c1", run: (argv, signal) => execRunner(argv.slice(3), signal) });
+    const linux = process.platform === "linux";
+    const unprivileged = typeof process.getuid === "function" && process.getuid() !== 0;
+
+    it("maps a failed read of a missing file to null, not an empty buffer", async () => {
+      const dir = mkdtempSync(join(tmpdir(), "sandbox-sh-"));
+      writeFileSync(join(dir, "f"), "hello");
+      expect((await source().read(join(dir, "f"), 1, 3))?.toString()).toBe("ell");
+      expect(await source().read(join(dir, "missing"), 0, 3)).toBeNull();
+    });
+
+    it.skipIf(!linux)("stats the target of a symlink, as read opens it", async () => {
+      const dir = mkdtempSync(join(tmpdir(), "sandbox-sh-"));
+      writeFileSync(join(dir, "target-file-with-a-long-name"), "12345678");
+      symlinkSync("target-file-with-a-long-name", join(dir, "link"));
+      expect(await source().stat(join(dir, "link"))).toBe(8);
+    });
+
+    it.skipIf(!linux || !unprivileged)("reports a missing path as absent but rejects an unreadable one", async () => {
+      const dir = mkdtempSync(join(tmpdir(), "sandbox-sh-"));
+      mkdirSync(join(dir, "locked"));
+      writeFileSync(join(dir, "locked", "f"), "x");
+      chmodSync(join(dir, "locked"), 0o000);
+      try {
+        expect(await source().stat(join(dir, "nope"))).toBeNull();
+        expect(await source().realpath(join(dir, "nope"))).toBeNull();
+        await expect(source().stat(join(dir, "locked", "f"))).rejects.toThrow();
+        await expect(source().realpath(join(dir, "locked", "f"))).rejects.toThrow();
+      } finally {
+        chmodSync(join(dir, "locked"), 0o700);
+      }
+    });
   });
 
   it("maps a failed read to null", async () => {
