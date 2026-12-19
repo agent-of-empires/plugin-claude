@@ -29,6 +29,8 @@ function remember<V>(map: Map<string, V>, key: string, value: V): void {
 
 const text = (value: unknown): string | null => (typeof value === "string" && value !== "" ? value : null);
 
+const MAX_WAKE_MS = Date.UTC(9999, 11, 31, 23, 59, 59, 999);
+
 const NUMERIC = /^[+-]?(\d+\.?\d*|\.\d+)([eE][+-]?\d+)?$/;
 
 /** `delaySeconds` as a finite, non-negative number of seconds: a number or a numeric string. */
@@ -86,8 +88,9 @@ export function createClaudeLifecycle(tracker: Tracker, now: () => number = Date
       const mark = `${tool}:${toolCallId}`;
       if (tool === "ScheduleWakeup" && !armed.has(mark)) {
         const secs = delaySeconds(raw);
-        const at = secs === null ? NaN : new Date(now() + secs * 1000).getTime();
-        if (Number.isFinite(at)) {
+        const at = secs === null ? NaN : now() + secs * 1000;
+        // RFC 3339 has four-digit years; core refuses a wake time it cannot represent.
+        if (at <= MAX_WAKE_MS) {
           remember(armed, mark, true);
           return out({ wakeup: { at: new Date(at).toISOString(), reason: typeof raw.reason === "string" ? raw.reason : null } });
         }

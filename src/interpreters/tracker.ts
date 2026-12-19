@@ -67,7 +67,7 @@ export class Tracker {
   }
 
   /** The `ended` emission of an open task, or null when it is not open (an end needs its start). */
-  end(sessionId: string, taskId: string, outcome: { status: TaskOutcome; exitCode?: number }): Emission | null {
+  end(sessionId: string, taskId: string, outcome: { status?: TaskOutcome; exitCode?: number }): Emission | null {
     const key = keyOf(sessionId, taskId);
     const task = this.tasks.get(key);
     if (!task) {
@@ -79,7 +79,12 @@ export class Tracker {
       sessionId,
       update: carrier(launch.toolCallId),
       aoe: {
-        background_task: { id: taskId, state: "ended", status: outcome.status, ...(outcome.exitCode !== undefined && { exit_code: outcome.exitCode }) },
+        background_task: {
+          id: taskId,
+          state: "ended",
+          ...(outcome.status && { status: outcome.status }),
+          ...(outcome.exitCode !== undefined && { exit_code: outcome.exitCode }),
+        },
         ...(launch.workflow && { workflow_run: { id: launch.workflow.runId, state: "ended" as const } }),
       },
     };
@@ -114,16 +119,18 @@ export class Tracker {
 
   private follow(key: string, task: Open): void {
     const { launch } = task;
-    const end = followTask({
-      files: this.opts.files,
-      sessionId: launch.sessionId,
-      taskId: launch.taskId,
-      toolCallId: launch.toolCallId,
-      onEnd: (outcome: TaskEnd) => this.send(this.end(launch.sessionId, launch.taskId, outcome)),
-    });
-    if (end) {
-      task.tails.push(end);
-    }
+    task.tails.push(
+      followTask({
+        files: this.opts.files,
+        sessionId: launch.sessionId,
+        taskId: launch.taskId,
+        toolCallId: launch.toolCallId,
+        // A tailer that a takeover stopped may still report once: only the current launch can end the task.
+        onEnd: (outcome: TaskEnd) => this.tasks.get(key) === task && this.send(this.end(launch.sessionId, launch.taskId, outcome)),
+        // With no end seen, the status stays unknown.
+        onGone: () => this.tasks.get(key) === task && this.send(this.end(launch.sessionId, launch.taskId, {})),
+      }),
+    );
     if (launch.workflow) {
       const { name, transcriptDir } = launch.workflow;
       task.tails.push(

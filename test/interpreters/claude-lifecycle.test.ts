@@ -149,7 +149,7 @@ describe("claude lifecycle interpreter", () => {
     });
 
     it("emits nothing without a usable delay", () => {
-      for (const raw of [{}, { delaySeconds: "soon" }, { delaySeconds: "" }, { delaySeconds: "Infinity" }, { delaySeconds: -1 }, { delaySeconds: null }, { delaySeconds: 1e20 }, { delaySeconds: "1e999" }]) {
+      for (const raw of [{}, { delaySeconds: "soon" }, { delaySeconds: "" }, { delaySeconds: "Infinity" }, { delaySeconds: -1 }, { delaySeconds: null }, { delaySeconds: 1e20 }, { delaySeconds: 3e11 }, { delaySeconds: "1e999" }]) {
         expect(interpret(retitled("t", raw, "ScheduleWakeup")), JSON.stringify(raw)).toEqual([]);
       }
       expect(interpret(call("t", "ScheduleWakeup"))).toEqual([]);

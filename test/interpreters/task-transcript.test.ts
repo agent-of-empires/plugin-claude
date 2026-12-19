@@ -121,12 +121,14 @@ describe("findSessionTranscript", () => {
 describe("followTask", () => {
   let files: FakeFiles;
   let ended: TaskEnd[];
-  const follow = (sessionId = SESSION) => followTask({ files, sessionId, taskId: "t-1", toolCallId: "toolu_1", onEnd: (e) => ended.push(e) });
+  let gone: number;
+  const follow = (sessionId = SESSION) => followTask({ files, sessionId, taskId: "t-1", toolCallId: "toolu_1", onEnd: (e) => ended.push(e), onGone: () => (gone += 1) });
 
   beforeEach(() => {
     vi.useFakeTimers();
     files = new FakeFiles();
     ended = [];
+    gone = 0;
   });
   afterEach(() => vi.useRealTimers());
 
@@ -195,13 +197,12 @@ describe("followTask", () => {
     expect(ended).toEqual([{ status: "stopped", exitCode: undefined }]);
   });
 
-  it("keeps looking for a transcript that does not exist yet", async () => {
+  it("gives up once when the transcript cannot be found (core: a_transcript_that_cannot_be_found_ends_tracking)", async () => {
     follow();
-    await settle(5000);
+    await settle(60_000);
+    expect(gone).toBe(1);
     expect(ended).toEqual([]);
-    files.put(TRANSCRIPT, notificationLine("t-1", "completed"));
-    await settle(2000);
-    expect(ended).toHaveLength(1);
+    expect(vi.getTimerCount()).toBe(0);
   });
 
   it("polls when no watcher can be installed", async () => {
@@ -214,13 +215,17 @@ describe("followTask", () => {
     expect(ended).toHaveLength(1);
   });
 
-  it("refuses a session id that is not a file name", () => {
-    expect(follow("../x")).toBeNull();
+  it("gives up on a session id that is not a file name, without looking", async () => {
+    files.put(TRANSCRIPT, "");
+    follow("../x");
+    await settle();
+    expect(gone).toBe(1);
+    expect(files.reads).toEqual([]);
   });
 
   it("stop clears the timer and the watcher", async () => {
     files.put(TRANSCRIPT, "");
-    const tail = follow()!;
+    const tail = follow();
     await settle();
     expect(files.listeners.size).toBe(1);
     tail.stop();
