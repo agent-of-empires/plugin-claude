@@ -150,6 +150,9 @@ describe("child lifecycle", () => {
       ["params", note(wrap(`{"sessionId":"s","update":${upd(`,"_meta":${meta}`)}}`))],
       ["the top level", wrap(note(`{"sessionId":"s","update":${upd(`,"_meta":${meta}`)}}`))],
       ["result", `{"jsonrpc":"2.0","id":1,"result":${wrap('{"_meta":{"aoe":{"proxy":{}}}}')}}`],
+      ["method", `{"jsonrpc":"2.0","method":${wrap('"session/update"')},"params":{"sessionId":"s","update":${upd(`,"_meta":${meta}`)}}}`],
+      ["a nested field", note(`{"sessionId":"s","foo":{"bar":${wrap('{"a":1}')}},"update":${upd("")}}`)],
+      ["an array", note(`{"sessionId":"s","foo":[1,{"bar":[${wrap('{"a":1}')}]}],"update":${upd("")}}`)],
     ])("rejects run() and forwards nothing when it is at %s", async (_name, line) => {
       for (const content of [`{"ok":1}\n${line}\n{"after":1}\n`, `{"ok":1}\n${line}`]) {
         const file = join(tempDir(), "out.ndjson");

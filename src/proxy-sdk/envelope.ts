@@ -148,26 +148,30 @@ export function sessionUpdateOf(params: unknown): unknown {
 
 const RAW_VALUE_PREFIX = "$serde_json::private::";
 
-function hasPrivateKey(value: unknown): boolean {
-  if (!isObject(value)) {
-    return false;
-  }
-  for (const key in value) {
-    if (Object.hasOwn(value, key) && key.startsWith(RAW_VALUE_PREFIX)) {
-      return true;
+/**
+ * True when any object anywhere in the frame (including inside arrays and the `method` field) has a key
+ * serde_json treats as a raw value wrapper. Core's parser replaces such an object with the content of its
+ * string value, which `JSON.parse` leaves in place, so the two would read different frames. The walk is
+ * iterative so deep nesting cannot overflow the stack.
+ */
+export function hasRawValueKey(value: Record<string, unknown>): boolean {
+  const stack: unknown[] = [value];
+  while (stack.length > 0) {
+    const node = stack.pop();
+    if (Array.isArray(node)) {
+      for (const item of node) {
+        stack.push(item);
+      }
+    } else if (isObject(node)) {
+      for (const key of Object.keys(node)) {
+        if (key.startsWith(RAW_VALUE_PREFIX)) {
+          return true;
+        }
+        stack.push(node[key]);
+      }
     }
   }
   return false;
-}
-
-/**
- * True when the frame, its params or result, its update or the update's `_meta` has a key serde_json
- * treats as a raw value wrapper. Core's parser replaces such an object with the content of its string
- * value, which `JSON.parse` leaves in place, so the two would read different frames.
- */
-export function hasRawValueKey(value: Record<string, unknown>): boolean {
-  const update = sessionUpdateOf(value.params);
-  return [value, value.params, value.result, update, isObject(update) ? update._meta : undefined].some(hasPrivateKey);
 }
 
 /** Deletes `_meta.aoe` from a session/update object's update, and `_meta` when that empties it. */
