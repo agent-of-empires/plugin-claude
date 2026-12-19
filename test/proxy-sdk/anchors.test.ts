@@ -132,7 +132,7 @@ describe("anchors", () => {
     expect(out).not.toContain("aoe");
   });
 
-  it("strips a forged _meta.aoe from batch elements and counts each session/update element", async () => {
+  it("strips a forged _meta.aoe from batch elements but does not count them", async () => {
     const file = join(tempDir(), "out.ndjson");
     const item = (meta: object) => ({
       jsonrpc: "2.0",
@@ -152,7 +152,7 @@ describe("anchors", () => {
     const out = h.lines();
     expect(out[0]).toBe(JSON.stringify([bare]));
     expect(out[1]).toBe(JSON.stringify([item({ vendor: { x: 1 } }), other, bare]));
-    // Batch elements count as 1 + 2 adapter frames, plus the plain update: 4.
-    expect(aoeOf(JSON.parse(out[3]))?.after_adapter_sequence).toBe(4);
+    // Core's runner drops array lines uncounted: only the plain update counts.
+    expect(aoeOf(JSON.parse(out[3]))?.after_adapter_sequence).toBe(1);
   });
 });

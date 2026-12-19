@@ -184,12 +184,6 @@ export function stripAdapterAoe(line: Buffer): Buffer {
   return Buffer.concat([Buffer.from(JSON.stringify(value)), delimiter]);
 }
 
-/** How many session/update elements a top-level batch array line holds; 0 for any other line. */
-export function batchUpdateCount(line: Buffer): number {
-  const value = parseBody(line)?.value;
-  return Array.isArray(value) ? value.filter(isUpdate).length : 0;
-}
-
 /** Type-sensitive id key: 1 and "1" differ. */
 export function idKey(id: unknown): string | null {
   return typeof id === "string" || typeof id === "number" ? `${typeof id}:${String(id)}` : null;

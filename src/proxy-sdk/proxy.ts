@@ -6,7 +6,7 @@
 import { spawn, type ChildProcessByStdio } from "node:child_process";
 import type { Readable, Writable } from "node:stream";
 import { constants } from "node:os";
-import { KeyGenerator, batchUpdateCount, buildFrame, idKey, injectHello, isObject, stripAdapterAoe } from "./envelope.js";
+import { KeyGenerator, buildFrame, idKey, injectHello, isObject, stripAdapterAoe } from "./envelope.js";
 import { LeaseManager } from "./leases.js";
 import { LineSplitter, splitDelimiter } from "./lines.js";
 import { TRACE_ENV, openTrace, type Trace } from "./trace.js";
@@ -364,9 +364,8 @@ export class Proxy {
       }
     }
     if (!value) {
-      // A batch array is split by core into single frames: strip and count each one.
-      // Arrays never reach interpreters.
-      this.adapterCount += batchUpdateCount(line);
+      // Core's process runner drops a top-level array line without counting it, so the
+      // elements are stripped but not counted. Arrays never reach interpreters.
       out = stripAdapterAoe(line);
     }
     this.writeToWorker(out);
