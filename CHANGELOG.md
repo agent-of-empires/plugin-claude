@@ -4,6 +4,13 @@ All notable changes to Claude will be documented in this file.
 
 The format follows [Conventional Commits](https://www.conventionalcommits.org/).
 
+## [0.4.0](https://github.com/agent-of-empires/plugin-claude/compare/v0.3.0...v0.4.0) (2026-12-19)
+
+
+### Features
+
+* **manifest:** claim the claude tool with launch, hooks and trust data ([#49](https://github.com/agent-of-empires/plugin-claude/issues/49)) ([e79d2cc](https://github.com/agent-of-empires/plugin-claude/commit/e79d2ccc6ee065cef660d3d8d86981ace934b8bc))
+
 ## [0.3.0](https://github.com/agent-of-empires/plugin-claude/compare/v0.2.0...v0.3.0) (2026-12-18)
 
 
