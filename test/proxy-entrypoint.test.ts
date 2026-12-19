@@ -59,6 +59,7 @@ function run(command: string, args: string[], opts: RunOptions = {}): Promise<Re
   const chunks: Buffer[] = [];
   let seen = "";
   let ended = false;
+  let poll: NodeJS.Timeout | undefined;
   const endOnId = opts.endOnId;
   child.stdout!.on("data", (chunk: Buffer) => {
     chunks.push(chunk);
@@ -72,10 +73,11 @@ function run(command: string, args: string[], opts: RunOptions = {}): Promise<Re
       ended = true;
       const deadline = Date.now() + 10_000;
       const closeWhenReady = () => {
+        poll = undefined;
         if (!opts.endWhen || opts.endWhen() || Date.now() >= deadline) {
           child.stdin!.end();
         } else {
-          setTimeout(closeWhenReady, 25);
+          poll = setTimeout(closeWhenReady, 25);
         }
       };
       closeWhenReady();
@@ -94,10 +96,12 @@ function run(command: string, args: string[], opts: RunOptions = {}): Promise<Re
     }, timeoutMs);
     child.on("error", (err) => {
       clearTimeout(timer);
+      clearTimeout(poll);
       reject(err);
     });
     child.on("close", (code) => {
       clearTimeout(timer);
+      clearTimeout(poll);
       resolve({ code, stdout: Buffer.concat(chunks) });
     });
   }).finally(killGroup);
