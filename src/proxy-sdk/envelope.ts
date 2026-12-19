@@ -138,9 +138,17 @@ export function buildFrame(emission: Emission, key: string, anchor: number): Buf
   return Buffer.from(JSON.stringify(frame) + "\n");
 }
 
-/** Deletes `params.update._meta.aoe` from a session/update object, and `_meta` when that empties it. */
+/** The update of session/update params, read like core: `params.update`, else positional `params[1]`. */
+export function sessionUpdateOf(params: unknown): unknown {
+  if (Array.isArray(params)) {
+    return params[1];
+  }
+  return isObject(params) ? params.update : undefined;
+}
+
+/** Deletes `_meta.aoe` from a session/update object's update, and `_meta` when that empties it. */
 function stripItem(item: unknown): boolean {
-  const update = isObject(item) && isObject(item.params) ? item.params.update : undefined;
+  const update = isObject(item) ? sessionUpdateOf(item.params) : undefined;
   const meta = isObject(update) ? update._meta : undefined;
   if (!isObject(update) || !isObject(meta) || !("aoe" in meta)) {
     return false;
@@ -164,7 +172,7 @@ function parseBody(line: Buffer): { value: unknown; delimiter: Buffer } | null {
 }
 
 /**
- * Removes `params.update._meta.aoe` from a session/update line, or from each
+ * Removes `_meta.aoe` from the update (object or positional params) of a session/update line, or from each
  * session/update element of a top-level batch array (core splits those into single
  * frames), so an adapter cannot forge primitives that core trusts as proxy-validated.
  * Keeps the line's delimiter and every other key; drops `_meta` when it ends up empty.

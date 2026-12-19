@@ -6,7 +6,7 @@
 import { spawn, type ChildProcessByStdio } from "node:child_process";
 import type { Readable, Writable } from "node:stream";
 import { constants } from "node:os";
-import { KeyGenerator, buildFrame, idKey, injectHello, isObject, stripAdapterAoe } from "./envelope.js";
+import { KeyGenerator, buildFrame, idKey, injectHello, isObject, sessionUpdateOf, stripAdapterAoe } from "./envelope.js";
 import { LeaseManager } from "./leases.js";
 import { LineSplitter, splitDelimiter } from "./lines.js";
 import { TRACE_ENV, openTrace, type Trace } from "./trace.js";
@@ -67,7 +67,7 @@ function parse(line: Buffer): Record<string, unknown> | null {
 }
 
 function hasAoe(value: Record<string, unknown>): boolean {
-  const update = isObject(value.params) ? value.params.update : undefined;
+  const update = sessionUpdateOf(value.params);
   return isObject(update) && isObject(update._meta) && "aoe" in update._meta;
 }
 

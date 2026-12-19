@@ -155,4 +155,31 @@ describe("anchors", () => {
     // Core's runner drops array lines uncounted: only the plain update counts.
     expect(aoeOf(JSON.parse(out[3]))?.after_adapter_sequence).toBe(1);
   });
+
+  it("strips a forged _meta.aoe from positional session/update params and counts the single line", async () => {
+    const file = join(tempDir(), "out.ndjson");
+    const positional = (meta: object) => ({
+      jsonrpc: "2.0",
+      method: "session/update",
+      params: ["s1", { sessionUpdate: "agent_message_chunk", _meta: meta }],
+    });
+    const forged = { aoe: { v: 3, key: "forged", after_adapter_sequence: 9 } };
+    const bare = positional({});
+    delete (bare.params[1] as { _meta?: object })._meta;
+    writeFileSync(
+      file,
+      [JSON.stringify([positional({ vendor: { x: 1 }, ...forged })]), JSON.stringify(positional(forged))].join("\n") + "\n",
+    );
+    const interpreter: Interpreter = () => [{ sessionId: "s1", update: { sessionUpdate: "tool_call", toolCallId: "c", title: "T" }, aoe: {} }];
+    const h = start(["emit", file, "0"], { interpreters: [interpreter] });
+    h.input.end();
+    await h.done;
+
+    const out = h.lines();
+    expect(out[0]).toBe(JSON.stringify([positional({ vendor: { x: 1 } })]));
+    expect(out[1]).toBe(JSON.stringify(bare));
+    expect(h.output().toString("utf8")).not.toContain("forged");
+    // The interpreter runs for the single line only; the batch line is not counted.
+    expect(aoeOf(JSON.parse(out[2]))?.after_adapter_sequence).toBe(1);
+  });
 });
