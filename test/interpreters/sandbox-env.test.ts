@@ -43,6 +43,25 @@ describe("claudeStoreFromArgs", () => {
   });
 });
 
+describe("claudeStoreFromArgs Docker rules", () => {
+  const envFile = (content: string) => {
+    const file = join(mkdtempSync(join(tmpdir(), "sandbox-env-")), "env");
+    writeFileSync(file, content);
+    return file;
+  };
+
+  it("applies env files before explicit -e values, whatever their order", () => {
+    const file = envFile("CLAUDE_CONFIG_DIR=/default\n");
+    expect(claudeStoreFromArgs([...head, "-e", "CLAUDE_CONFIG_DIR=/override", "--env-file", file, "c1"], "c1", {})).toBe("/override");
+    expect(claudeStoreFromArgs([...head, "--env-file", file, "-e", "CLAUDE_CONFIG_DIR=/override", "c1"], "c1", {})).toBe("/override");
+  });
+
+  it("reads a bare key and an indented key in an env file", () => {
+    expect(claudeStoreFromArgs([...head, "--env-file", envFile("CLAUDE_CONFIG_DIR\n"), "c1"], "c1", { CLAUDE_CONFIG_DIR: "/from-env" })).toBe("/from-env");
+    expect(claudeStoreFromArgs([...head, "--env-file", envFile("  \tCLAUDE_CONFIG_DIR= /spaced\r\n"), "c1"], "c1", {})).toBe(" /spaced");
+  });
+});
+
 describe("claudeStoreFromArgs HOME and workdir", () => {
   it("falls back to $HOME/.claude from `-e HOME=` or an env file", () => {
     expect(claudeStoreFromArgs([...head, "-e", "HOME=/h", "c1"], "c1", {})).toBe("/h/.claude");

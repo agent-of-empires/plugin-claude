@@ -47,7 +47,7 @@ export function readEnvFile(path: string): string | null {
  * The Claude store the adapter sees, from the exec's own args, or null when they do not
  * say (the in-container probe answers then). `CLAUDE_CONFIG_DIR` wins, resolved against
  * the exec's `-w` when relative; else `$HOME/.claude`. Scans the args before the
- * container id; the last setting wins, as in the runtime.
+ * container id; the last setting wins, as in the runtime (env files first, then `-e`).
  */
 export function claudeStoreFromArgs(
   args: string[],
@@ -68,19 +68,20 @@ export function claudeStoreFromArgs(
       found[entry.slice(0, eq)] = entry.slice(eq + 1);
     }
   };
+  // Docker applies every env file first, then the explicit -e values, whatever their order on the line.
+  const envFiles: string[] = [];
+  const envEntries: string[] = [];
   const fromFile = (path: string) => {
     for (const line of read(path)?.split("\n") ?? []) {
-      const eq = line.indexOf("=");
-      if (eq > 0 && KEYS.includes(line.slice(0, eq))) {
-        found[line.slice(0, eq)] = line.slice(eq + 1).replace(/\r$/, "");
-      }
+      // Like Docker's kvfile: leading whitespace is dropped, a bare key takes the runner's value, the value is kept as is.
+      fromEnv(line.trimStart().replace(/\r$/, ""));
     }
   };
   for (let i = 0; i < args.length && args[i] !== containerId; i += 1) {
     const arg = args[i];
     if ((arg === "-e" || arg === "--env") && i + 1 < args.length) {
       i += 1;
-      fromEnv(args[i]);
+      envEntries.push(args[i]);
     } else if ((arg === "-w" || arg === "--workdir") && i + 1 < args.length) {
       i += 1;
       workdir = args[i];
@@ -88,11 +89,13 @@ export function claudeStoreFromArgs(
       workdir = arg.slice("--workdir=".length);
     } else if (arg === "--env-file" && i + 1 < args.length) {
       i += 1;
-      fromFile(args[i]);
+      envFiles.push(args[i]);
     } else if (arg.startsWith("--env-file=")) {
-      fromFile(arg.slice("--env-file=".length));
+      envFiles.push(arg.slice("--env-file=".length));
     }
   }
+  envFiles.forEach(fromFile);
+  envEntries.forEach(fromEnv);
   // The shell's `${VAR:-default}` treats an empty value as unset too.
   const configDir = found[CONFIG_DIR];
   if (configDir) {
