@@ -50,8 +50,9 @@ command = ["node", "scripts/write-aoe-wrapper.mjs"]
 platforms = ["linux", "macos"]
 
 # Claude tool claim: this entry declares the bundled `claude` terminal tool's launch,
-# hook and trust data (copied from core's offline fallback, assets/agents/claude.toml),
-# and an `acp` table that replaces its built-in ACP agents (`acp.id` must equal the tool
+# reply fallback, hook and trust data (copied from core's offline fallback,
+# assets/agents/claude.toml; sandbox mounts, resume, capture, fork and detection are NOT
+# declared here), and an `acp` table that replaces its built-in ACP agents (`acp.id` must equal the tool
 # name). The adapter, its env and its compat checks stay with the host's bundled
 # claude-agent-acp, so none are declared here. The proxy command is plugin-relative,
 # written by scripts/write-aoe-wrapper.mjs.
@@ -76,6 +77,11 @@ flag = "--dangerously-skip-permissions"
 
 [agent_integrations.launch.container_env]
 CLAUDE_CONFIG_DIR = "/root/.claude"
+
+[agent_integrations.reply_fallback]
+allow = [{ kind = "literal", value = "1" }]
+allow_always = [{ kind = "literal", value = "2" }]
+deny = [{ kind = "literal", value = "3" }]
 
 [agent_integrations.trust]
 file = ".claude.json"

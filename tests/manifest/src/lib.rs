@@ -1,8 +1,9 @@
 #[cfg(test)]
 mod tests {
     use aoe_plugin_api::agent_integration::{
-        AcpFailurePolicy, AgentHookIdentityField, AgentHookStatus, AgentTrustLocation,
-        AgentTrustSandbox, AgentTrustValue, AgentYoloDeclaration,
+        AcpFailurePolicy, AgentHookFormat, AgentHookIdentityField, AgentHookStatus,
+        AgentKeyDeclaration, AgentTrustLocation, AgentTrustSandbox, AgentTrustValue,
+        AgentYoloDeclaration,
     };
     use aoe_plugin_api::PluginManifest;
     use std::collections::BTreeSet;
@@ -127,6 +128,19 @@ mod tests {
             Some("/root/.claude")
         );
 
+        let reply = claude
+            .reply_fallback
+            .as_ref()
+            .expect("claude needs a reply_fallback table");
+        let literal = |value: &str| {
+            vec![AgentKeyDeclaration::Literal {
+                value: value.to_string(),
+            }]
+        };
+        assert_eq!(reply.allow, literal("1"));
+        assert_eq!(reply.allow_always, Some(literal("2")));
+        assert_eq!(reply.deny, literal("3"));
+
         let trust = claude.trust.as_ref().expect("claude needs a trust table");
         assert_eq!(trust.file, ".claude.json");
         assert_eq!(trust.location, AgentTrustLocation::ConfigDirOrHome);
@@ -139,6 +153,7 @@ mod tests {
         assert_eq!(trust.sandbox, AgentTrustSandbox::Always);
 
         let hooks = claude.hooks.as_ref().expect("claude needs a hooks table");
+        assert_eq!(hooks.format, AgentHookFormat::JsonSettings);
         assert_eq!(hooks.settings_rel_path, ".claude/settings.json");
         assert_eq!(
             hooks.config_dir_env_var.as_deref(),
