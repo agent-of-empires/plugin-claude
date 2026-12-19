@@ -90,15 +90,6 @@ export class Tracker {
     };
   }
 
-  /** Stops following the session's tasks without ending them. */
-  closeSession(sessionId: string): void {
-    for (const key of [...this.tasks.keys()]) {
-      if (key.startsWith(`${sessionId}\0`)) {
-        this.close(key);
-      }
-    }
-  }
-
   dispose(): void {
     for (const key of [...this.tasks.keys()]) {
       this.close(key);
