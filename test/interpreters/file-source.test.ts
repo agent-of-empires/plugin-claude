@@ -208,6 +208,20 @@ describe("sandboxFileSource", () => {
       expect(await source().stat(join(dir, "link"))).toBe(8);
     });
 
+    it.skipIf(!linux || !unprivileged)("rejects an unreadable path whose name looks like a missing-file error", async () => {
+      const dir = mkdtempSync(join(tmpdir(), "sandbox-sh-"));
+      const locked = join(dir, "x: No such file or directory");
+      mkdirSync(locked);
+      writeFileSync(join(locked, "f"), "x");
+      chmodSync(locked, 0o000);
+      try {
+        await expect(source().stat(join(locked, "f"))).rejects.toThrow();
+        await expect(source().realpath(join(locked, "f"))).rejects.toThrow();
+      } finally {
+        chmodSync(locked, 0o700);
+      }
+    });
+
     it.skipIf(!linux || !unprivileged)("reports a missing path as absent but rejects an unreadable one", async () => {
       const dir = mkdtempSync(join(tmpdir(), "sandbox-sh-"));
       mkdirSync(join(dir, "locked"));

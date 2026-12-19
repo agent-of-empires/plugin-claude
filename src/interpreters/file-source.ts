@@ -122,9 +122,10 @@ export const execRunner: Runner = (argv, signal) =>
 
 /**
  * Shell prefix for the lookups: stats `$1` through links (as `find` and `read` do) into `$out`, and exits 0
- * with no output only when the path is missing. Any other failure (a permission error) exits 1.
+ * with no output only when the path is missing. Any other failure (a permission error) exits 1. Only the error
+ * text at the end of the output counts, because stat also prints the path, which can be named like the message.
  */
-const STAT_OR_ABSENT = 'out=$(LC_ALL=C stat -L -c %s -- "$1" 2>&1) || { case $out in *"No such file"*|*"Not a directory"*) exit 0;; esac; exit 1; }; ';
+const STAT_OR_ABSENT = 'out=$(LC_ALL=C stat -L -c %s -- "$1" 2>&1) || { case $out in *": No such file or directory"|*": Not a directory") exit 0;; esac; exit 1; }; ';
 
 const text = (buf: Buffer) => buf.toString("utf8").replace(/\n$/, "");
 
