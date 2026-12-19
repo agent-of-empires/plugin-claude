@@ -127,15 +127,19 @@ async function lookup(result: Promise<{ code: number; stdout: Buffer }>): Promis
 /**
  * Reads the store inside a container with `<runtime> exec`. It cannot watch, so it polls.
  * A lookup script exits 0 with no output when the file is absent, so a non-zero exit
- * (a timeout, a runtime error) is a failed lookup and rejects.
+ * (a timeout, a runtime error) is a failed lookup and rejects. A `configDir` the exec's
+ * env args set is used as the store without asking the container.
  */
-export function sandboxFileSource(opts: { runtime: string; containerId: string; run?: Runner }): FileSource {
+export function sandboxFileSource(opts: { runtime: string; containerId: string; run?: Runner; configDir?: string | null }): FileSource {
   const run = opts.run ?? execRunner;
   const exec = (...cmd: string[]) => run([opts.runtime, "exec", opts.containerId, ...cmd]);
   let store: Promise<string> | null = null;
   return {
     pollMs: 1000,
     storeRoot() {
+      if (opts.configDir) {
+        return Promise.resolve(opts.configDir);
+      }
       // A failed probe is not cached, so the next call tries again.
       store ??= exec("sh", "-c", 'printf %s "${CLAUDE_CONFIG_DIR:-$HOME/.claude}"').then(({ code, stdout }) => {
         if (code !== 0 || text(stdout) === "") {

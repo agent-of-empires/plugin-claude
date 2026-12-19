@@ -192,6 +192,17 @@ describe("sandboxFileSource", () => {
     expect(source.watch).toBeUndefined();
   });
 
+  it("uses the store the exec's env args set, without probing the container", async () => {
+    const calls: string[][] = [];
+    const run: Runner = async (argv) => {
+      calls.push(argv);
+      return { code: 0, stdout: Buffer.from("/home/u/.claude") };
+    };
+    const source = sandboxFileSource({ runtime: "docker", containerId: "c1", run, configDir: "/cfg/claude" });
+    expect(await source.storeRoot()).toBe("/cfg/claude");
+    expect(calls).toEqual([]);
+  });
+
   it("execs through the given runtime binary, such as Apple's `container`", async () => {
     const calls: string[][] = [];
     const run: Runner = async (argv) => {
