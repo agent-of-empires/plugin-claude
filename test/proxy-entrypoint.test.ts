@@ -281,5 +281,21 @@ describe("claude-proxy", () => {
         expect(existsSync(log) ? readFileSync(log, "utf8") : "").toBe(want);
       }
     });
+
+    it("exits 1 when the proxy cannot start, with stdin still open, with or without the flag", async () => {
+      const env = (flag: string | undefined) => envFor({ AOE_CLAUDE_INTERPRETERS: flag, AOE_ACP_PROXY_TRACE: join(dir, "no-such-dir", "trace.log") });
+      for (const flag of ["1", undefined]) {
+        const child = spawn(process.execPath, [PROXY, process.execPath, ACP_ADAPTER, "acp"], { stdio: ["pipe", "ignore", "ignore"], env: env(flag) });
+        const code = await new Promise<number | null | "timeout">((resolve) => {
+          const timer = setTimeout(() => resolve("timeout"), 5000);
+          child.on("close", (c) => {
+            clearTimeout(timer);
+            resolve(c);
+          });
+        });
+        child.kill();
+        expect(code).toBe(1);
+      }
+    });
   });
 });
