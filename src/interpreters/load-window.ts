@@ -15,9 +15,6 @@ export class LoadWindow {
 
   /** One client-to-agent line, without its delimiter. */
   onClientLine(line: string): void {
-    if (!line.includes('"session/load"')) {
-      return;
-    }
     let msg: unknown;
     try {
       msg = JSON.parse(line);
@@ -65,7 +62,7 @@ export function sniffLines(onLine: (line: string) => void): (chunk: Buffer) => v
         }
         return;
       }
-      if (!skipping) {
+      if (!skipping && carry.length + end <= MAX_LINE_BYTES) {
         onLine(Buffer.concat([carry, rest.subarray(0, end)]).toString("utf8"));
       }
       carry = Buffer.alloc(0);
