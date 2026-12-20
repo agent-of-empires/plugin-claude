@@ -8,7 +8,7 @@
 import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { cleanupAoe, ensureAoe, makeThrowawayHome, stageSource } from "./aoe";
+import { cleanAoeEnv, cleanupAoe, ensureAoe, makeThrowawayHome, stageSource } from "./aoe";
 
 describe("aoe plugin install --dev", () => {
   let aoe = "";
@@ -19,7 +19,7 @@ describe("aoe plugin install --dev", () => {
       cwd: home,
       encoding: "utf8",
       // Throwaway HOME so the real config and daemon are never touched.
-      env: { ...process.env, HOME: home, XDG_CONFIG_HOME: "", XDG_DATA_HOME: "", XDG_STATE_HOME: "" },
+      env: { ...cleanAoeEnv(), HOME: home, XDG_CONFIG_HOME: "", XDG_DATA_HOME: "", XDG_STATE_HOME: "" },
       timeout: 240_000,
     });
 

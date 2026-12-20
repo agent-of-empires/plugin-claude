@@ -83,6 +83,28 @@ export function stageSource(dest: string): string {
   return target;
 }
 
+/** Developer env vars that change how aoe finds or starts its daemon; core's e2e harness clears the same ones. */
+const AOE_ENV_VARS = [
+  "AGENT_OF_EMPIRES_DEBUG",
+  "AOE_LOG_LEVEL",
+  "AOE_NO_AUTOSTART",
+  "AOE_DAEMON_URL",
+  "AOE_DAEMON_TOKEN",
+  "AOE_DASHBOARD_URL",
+  "AOE_SERVE_PORT",
+  "AGENT_OF_EMPIRES_PROFILE",
+  "CLAUDE_CONFIG_DIR",
+  "NOTIFY_SOCKET",
+  "XPC_SERVICE_NAME",
+];
+
+/** Copy of process.env without the developer's aoe settings. */
+export function cleanAoeEnv(): NodeJS.ProcessEnv {
+  const env = { ...process.env };
+  for (const name of AOE_ENV_VARS) delete env[name];
+  return env;
+}
+
 /** A throwaway HOME with a recording `claude` stub on PATH and its own tmux socket. */
 export interface AoeSandbox {
   home: string;
@@ -153,7 +175,7 @@ export function makeSandbox(aoe: string): AoeSandbox {
     ].join("\n"),
   );
   const env: NodeJS.ProcessEnv = {
-    ...process.env,
+    ...cleanAoeEnv(),
     HOME: home,
     XDG_CONFIG_HOME: "",
     XDG_DATA_HOME: "",
@@ -162,7 +184,6 @@ export function makeSandbox(aoe: string): AoeSandbox {
     SHELL: shell,
     AOE_TMUX_SOCKET: path.join(home, "tmux.sock"),
   };
-  delete env.CLAUDE_CONFIG_DIR;
   const run = (args: string[]) => spawnSync(aoe, args, { cwd: home, encoding: "utf8", env, timeout: 240_000 });
   return { home, record, run };
 }
