@@ -1,4 +1,4 @@
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawnSync, type SpawnSyncReturns } from "node:child_process";
 import { createHash } from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
@@ -81,4 +81,108 @@ export function stageSource(dest: string): string {
     fs.copyFileSync(from, path.join(target, file));
   }
   return target;
+}
+
+/** A throwaway HOME with a recording `claude` stub on PATH and its own tmux socket. */
+export interface AoeSandbox {
+  home: string;
+  /** File the stub writes its argv to: `$0` first, then one argument per line. */
+  record: string;
+  run(args: string[]): SpawnSyncReturns<string>;
+}
+
+/**
+ * Install a `claude` stub that records its argv to a file under HOME and exits 0.
+ * The record path is embedded in the script: the stub runs in a tmux pane, which does
+ * not inherit this process's env. `--help` and `--version` answer without recording,
+ * because aoe probes them (the help lists the session-name flags the manifests use).
+ * The record is written then renamed, so a poller never reads a partial file.
+ */
+export function installRecordingClaude(home: string): { binDir: string; record: string } {
+  const binDir = path.join(home, "path-bin");
+  const record = path.join(home, "claude.argv");
+  fs.mkdirSync(binDir, { recursive: true });
+  const script = [
+    "#!/bin/sh",
+    `case "$1" in`,
+    `  --help) printf '%s\\n' '  --name <name>' '  --x-name <name>'; exit 0;;`,
+    `  --version) echo '2.0.0 (Claude Code)'; exit 0;;`,
+    `esac`,
+    `printf '%s\\n' "$0" "$@" > '${record}.tmp'`,
+    `mv '${record}.tmp' '${record}'`,
+    `exit 0`,
+    ``,
+  ].join("\n");
+  fs.writeFileSync(path.join(binDir, "claude"), script, { mode: 0o755 });
+  return { binDir, record };
+}
+
+/**
+ * Make a short-path HOME that holds a recording `claude`, a private tmux socket and a
+ * seeded config, and return a runner for the pinned aoe binary inside it. The config
+ * dir is created up front so macOS picks the XDG layout, as Linux does.
+ */
+export function makeSandbox(aoe: string): AoeSandbox {
+  const home = makeThrowawayHome();
+  const { binDir, record } = installRecordingClaude(home);
+  // A login shell would rebuild PATH and could reach a real `claude` ahead of the stub.
+  const shell = path.join(home, "plain-shell");
+  fs.writeFileSync(shell, '#!/bin/sh\n[ "${1-}" = -lc ] && { shift; exec /bin/sh -c "$@"; }\nexec /bin/sh "$@"\n', { mode: 0o755 });
+  const configDir = path.join(home, ".config", "agent-of-empires");
+  fs.mkdirSync(configDir, { recursive: true });
+  fs.writeFileSync(
+    path.join(configDir, "config.toml"),
+    [
+      "[updates]",
+      'update_check_mode = "off"',
+      "[session]",
+      "pre_trust_agent_folders = true",
+      "[acp]",
+      'structured_view = "off"',
+      "[systemd]",
+      "enabled = false",
+      "[app_state]",
+      "has_seen_welcome = true",
+      "has_responded_to_telemetry = true",
+      "",
+    ].join("\n"),
+  );
+  const env: NodeJS.ProcessEnv = {
+    ...process.env,
+    HOME: home,
+    XDG_CONFIG_HOME: "",
+    XDG_DATA_HOME: "",
+    XDG_STATE_HOME: "",
+    PATH: `${binDir}:${process.env.PATH ?? ""}`,
+    SHELL: shell,
+    AOE_TMUX_SOCKET: path.join(home, "tmux.sock"),
+  };
+  delete env.CLAUDE_CONFIG_DIR;
+  const run = (args: string[]) => spawnSync(aoe, args, { cwd: home, encoding: "utf8", env, timeout: 240_000 });
+  return { home, record, run };
+}
+
+/**
+ * Tear a sandbox down: kill the tmux server on its private socket, stop the daemon (the
+ * exit status is checked, so a daemon that will not stop fails the run) and drop the HOME.
+ */
+export function teardownSandbox(box: AoeSandbox): void {
+  try {
+    // Fails harmlessly when the stub's exit already ended the last tmux session.
+    spawnSync("tmux", ["-S", path.join(box.home, "tmux.sock"), "kill-server"], { encoding: "utf8" });
+    const stop = box.run(["serve", "--stop"]);
+    if (stop.status !== 0) throw new Error(`aoe serve --stop exited ${stop.status}\n${stop.stdout}\n${stop.stderr}`);
+  } finally {
+    fs.rmSync(box.home, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
+  }
+}
+
+/** Wait for the stub's record file and return its lines: `$0`, then the arguments. */
+export async function waitForRecord(record: string, timeoutMs = 30_000): Promise<string[]> {
+  const deadline = Date.now() + timeoutMs;
+  while (Date.now() < deadline) {
+    if (fs.existsSync(record)) return fs.readFileSync(record, "utf8").trimEnd().split("\n");
+    await new Promise((resolve) => setTimeout(resolve, 100));
+  }
+  throw new Error(`claude stub never wrote ${record}`);
 }
