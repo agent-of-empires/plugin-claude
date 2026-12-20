@@ -49,7 +49,9 @@ async function launch(box: AoeSandbox, args: string[] = []): Promise<{ project: 
   const project = fs.realpathSync(fs.mkdtempSync(path.join(box.home, "proj-")));
   fs.rmSync(box.record, { force: true });
   const add = box.run(["add", project, "--tool", "claude", "--terminal-view", "--launch", ...args]);
-  expect(add.status, `${add.stdout}\n${add.stderr}`).toBe(0);
+  // The stub exits at once, so aoe reports "launch not confirmed" with a non-zero status after
+  // it has spawned the agent. The session must exist; the record file proves the launch.
+  expect(add.stdout, `${add.stdout}\n${add.stderr}`).toContain("Added session");
   return { project, argv: (await waitForRecord(box.record)).slice(1) };
 }
 
@@ -83,12 +85,11 @@ describe("claude terminal launch from the plugin declaration", () => {
     fs.writeFileSync(settingsFile, JSON.stringify(user));
     install(box);
 
-    // Launch before `aoe hooks approve`: core refuses the create, so no stub runs. Assert the
+    // Launch before `aoe hooks approve`: core adds the session but refuses the launch (exit 0), so no stub runs. Assert the
     // refusal, otherwise an unrelated add failure would pass this case without testing the gate.
     fs.mkdirSync(path.join(box.home, "proj-unapproved"));
     const refused = box.run(["add", path.join(box.home, "proj-unapproved"), "--tool", "claude", "--terminal-view", "--launch"]);
-    expect(refused.status, `${refused.stdout}\n${refused.stderr}`).not.toBe(0);
-    expect(`${refused.stdout}\n${refused.stderr}`).toMatch(/not approved/i);
+    expect(`${refused.stdout}\n${refused.stderr}`).toMatch(/have not been approved/i);
     settingsBeforeApproval = fs.readFileSync(settingsFile, "utf8");
 
     const approve = box.run(["hooks", "approve"]);
