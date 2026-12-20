@@ -29,12 +29,17 @@ describe("aoe plugin install --dev", () => {
   });
 
   afterAll(() => {
-    if (aoe && home) {
-      // Stop the daemon the install may have started (needs the binary), then drop the HOME.
-      run(["serve", "--stop"]);
-      fs.rmSync(home, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
+    try {
+      if (aoe && home) {
+        // Stop the daemon the install may have started (needs the binary). A daemon that
+        // will not stop fails the run instead of leaking into the next one.
+        const stop = run(["serve", "--stop"]);
+        expect(stop.status, `${stop.stdout}\n${stop.stderr}`).toBe(0);
+      }
+    } finally {
+      if (home) fs.rmSync(home, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
+      cleanupAoe();
     }
-    cleanupAoe();
   });
 
   it("installs this checkout and lists it", () => {
