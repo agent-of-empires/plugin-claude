@@ -115,12 +115,16 @@ const lines = (buf: Buffer): string[] =>
 
 let dir = "";
 
+function shQuote(value: string): string {
+  return `'${value.replaceAll("'", `'\\''`)}'`;
+}
+
 /** An executable named `name` that runs the lifecycle fixture, so it can stand in for the adapter wrapper and for the runtime's own `exec`. */
 function fakeRuntime(name: string): string {
   const bin = join(dir, `bin-${name}`);
   mkdirSync(bin, { recursive: true });
   const path = join(bin, name);
-  writeFileSync(path, `#!/bin/sh\nexec '${process.execPath}' '${LIFECYCLE}' "$@"\n`);
+  writeFileSync(path, `#!/bin/sh\nexec ${shQuote(process.execPath)} ${shQuote(LIFECYCLE)} "$@"\n`);
   chmodSync(path, 0o755);
   return path;
 }
