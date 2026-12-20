@@ -142,6 +142,9 @@ const orAbsent = (probe: string, absentExit: number) =>
 /** Stats `$1` through links (as `find` and `read` do) into `$out`; a missing path exits 0 with no output. */
 const STAT_OR_ABSENT = orAbsent('stat -L -c %s -- "$1"', 0);
 
+/** Exit code of a `read` of a file that does not exist, apart from an empty read (exit 0, no output). */
+const READ_ABSENT = 3;
+
 const text = (buf: Buffer) => buf.toString("utf8").replace(/\n$/, "");
 
 /** The output of a lookup command, which rejects when the command failed. */
@@ -230,8 +233,15 @@ export function sandboxFileSource(opts: { runtime: string; containerId: string; 
       return size;
     },
     async read(path, offset, length) {
-      const { code, stdout } = await exec("sh", "-c", 'exec 3<"$2" || exit 1; tail -c +"$1" <&3 | head -c "$3"', "sh", String(offset + 1), path, String(length));
-      return code === 0 ? stdout : null;
+      const script = `${orAbsent('stat -L -c %s -- "$1"', READ_ABSENT)}exec 3<"$1" || exit 1; tail -c +"$2" <&3 | head -c "$3"`;
+      const { code, stdout } = await exec("sh", "-c", script, "sh", path, String(offset + 1), String(length));
+      if (code === READ_ABSENT) {
+        return null;
+      }
+      if (code !== 0) {
+        throw new Error(`container read failed (exit ${code})`);
+      }
+      return stdout;
     },
     async realpath(path) {
       return (await lookup(exec("sh", "-c", `${STAT_OR_ABSENT}realpath -- "$1"`, "sh", path))) || null;

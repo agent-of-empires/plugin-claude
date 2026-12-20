@@ -220,6 +220,17 @@ describe("sandboxFileSource", () => {
       }
     });
 
+    it.skipIf(!linux || !unprivileged)("read rejects an unreadable file instead of reporting it missing", async () => {
+      const dir = mkdtempSync(join(tmpdir(), "sandbox-sh-"));
+      writeFileSync(join(dir, "f"), "hello");
+      chmodSync(join(dir, "f"), 0o000);
+      try {
+        await expect(source().read(join(dir, "f"), 0, 3)).rejects.toThrow();
+      } finally {
+        chmodSync(join(dir, "f"), 0o600);
+      }
+    });
+
     it.skipIf(!linux)("stats the target of a symlink, as read opens it", async () => {
       const dir = mkdtempSync(join(tmpdir(), "sandbox-sh-"));
       writeFileSync(join(dir, "target-file-with-a-long-name"), "12345678");
@@ -257,8 +268,9 @@ describe("sandboxFileSource", () => {
     });
   });
 
-  it("maps a failed read to null", async () => {
-    expect(await fake({ sh: { code: 1 } }).source.read("/f", 0, 1)).toBeNull();
+  it("maps a read of a missing file to null and rejects any other failure", async () => {
+    expect(await fake({ sh: { code: 3 } }).source.read("/f", 0, 1)).toBeNull();
+    await expect(fake({ sh: { code: 1 } }).source.read("/f", 0, 1)).rejects.toThrow();
   });
 
   it("probes the store path once, and again after a failure", async () => {
