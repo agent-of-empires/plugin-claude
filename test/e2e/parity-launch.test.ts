@@ -75,12 +75,13 @@ describe("claude terminal launch from the plugin declaration", () => {
   beforeAll(async () => {
     box = makeSandbox(aoe);
     settingsFile = path.join(box.home, ".claude/settings.json");
-    install(box);
 
-    // A user hook group and an unrelated key that the install must keep.
+    // A user hook group and an unrelated key, seeded before the install so that the install
+    // must keep them and the snapshot below shows anything the install itself wrote.
     fs.mkdirSync(path.dirname(settingsFile), { recursive: true });
     const user = { theme: "dark", hooks: { Stop: [{ hooks: [{ type: "command", command: "echo user-stop" }] }] } };
     fs.writeFileSync(settingsFile, JSON.stringify(user));
+    install(box);
 
     // Launch before `aoe hooks approve`: core refuses the create, so no stub runs. Assert the
     // refusal, otherwise an unrelated add failure would pass this case without testing the gate.
