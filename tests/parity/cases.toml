@@ -1,12 +1,13 @@
 # Terminal parity case list (issue #5). One row per case from the inventory.
 # Owners are inferred from inventory sections and may be re-assigned.
-# status: pending (not implemented yet) or active (asserted by the suite).
+# status: pending (not implemented yet) or active (asserted by the suite). A case is active
+# exactly when a test in test/e2e is titled with its id; test/e2e/parity-cases.test.ts checks it.
 # owner: 2 launch/hooks/pane detection, 3 capture/session/resume, 4 sandbox.
 
 [[case]]
 id = "T2"
 owner = 2
-status = "pending"
+status = "active"
 
 [[case]]
 id = "T3"
@@ -166,12 +167,12 @@ status = "pending"
 [[case]]
 id = "T36"
 owner = 2
-status = "pending"
+status = "active"
 
 [[case]]
 id = "T37"
 owner = 2
-status = "pending"
+status = "active"
 
 [[case]]
 id = "T38"
@@ -186,7 +187,7 @@ status = "pending"
 [[case]]
 id = "T40"
 owner = 2
-status = "pending"
+status = "active"
 
 [[case]]
 id = "T41"
@@ -196,7 +197,7 @@ status = "pending"
 [[case]]
 id = "T42"
 owner = 2
-status = "pending"
+status = "active"
 
 [[case]]
 id = "T43"
