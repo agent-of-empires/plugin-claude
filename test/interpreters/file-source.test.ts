@@ -168,8 +168,8 @@ describe("sandboxFileSource", () => {
     for (const argv of calls) {
       expect(argv.slice(0, 3)).toEqual(["podman", "exec", "c1"]);
     }
-    // The read is a 1-based tail from the offset, bounded by head.
-    expect(calls[3].slice(-4)).toEqual(["sh", "11", "/f", "5"]);
+    // The read is a 1-based tail from the offset, bounded by head; the path comes first for the shared stat probe.
+    expect(calls[3].slice(-4)).toEqual(["sh", "/f", "11", "5"]);
   });
 
   it("maps an absent file to null (the lookup script exits 0 with no output)", async () => {
@@ -193,7 +193,7 @@ describe("sandboxFileSource", () => {
     const linux = process.platform === "linux";
     const unprivileged = typeof process.getuid === "function" && process.getuid() !== 0;
 
-    it("maps a failed read of a missing file to null, not an empty buffer", async () => {
+    it.skipIf(!linux)("maps a failed read of a missing file to null, not an empty buffer", async () => {
       const dir = mkdtempSync(join(tmpdir(), "sandbox-sh-"));
       writeFileSync(join(dir, "f"), "hello");
       expect((await source().read(join(dir, "f"), 1, 3))?.toString()).toBe("ell");
