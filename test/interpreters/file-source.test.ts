@@ -3,8 +3,7 @@ import { chmodSync, mkdirSync, mkdtempSync, symlinkSync, writeFileSync } from "n
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { hostFileSource, execRunner, MAX_CONCURRENT_EXECS, sandboxFileSource, type FsOps, type Runner } from "../../src/interpreters/file-source";
-import { claudeStoreRoot, readContainerId } from "../../src/interpreters/launch-config";
+import { claudeStoreRoot, hostFileSource, execRunner, MAX_CONCURRENT_EXECS, sandboxFileSource, type FsOps, type Runner } from "../../src/interpreters/file-source";
 import { FileTail } from "../../src/interpreters/file-tail";
 import { settle } from "./fakes";
 
@@ -347,23 +346,8 @@ describe("sandboxFileSource", () => {
   });
 });
 
-describe("launch config", () => {
-  const write = (body: unknown) => {
-    const path = join(mkdtempSync(join(tmpdir(), "launch-")), "launch.json");
-    writeFileSync(path, typeof body === "string" ? body : JSON.stringify(body));
-    return { AOE_PROXY_LAUNCH_CONFIG: path };
-  };
-
-  it("reads only the container id", () => {
-    expect(readContainerId(write({ version: 1, session_id: "s", container_id: "abc", store_root: "/aoe" }))).toBe("abc");
-    expect(readContainerId(write({ version: 1, session_id: "s", container_id: null, store_root: "/aoe" }))).toBeNull();
-    expect(readContainerId(write({ version: 2, container_id: "abc" }))).toBeNull();
-    expect(readContainerId(write("not json"))).toBeNull();
-    expect(readContainerId({ AOE_PROXY_LAUNCH_CONFIG: "/no/such/file" })).toBeNull();
-    expect(readContainerId({})).toBeNull();
-  });
-
-  it("derives the Claude store from CLAUDE_CONFIG_DIR or HOME, not from the file's store_root", () => {
+describe("claudeStoreRoot", () => {
+  it("derives the Claude store from CLAUDE_CONFIG_DIR or HOME", () => {
     const home = mkdtempSync(join(tmpdir(), "home-"));
     mkdirSync(join(home, ".claude"));
     const root = claudeStoreRoot({ HOME: home }, "/cwd");

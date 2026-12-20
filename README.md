@@ -112,7 +112,7 @@ src/
   rpc.ts               response builders
   proxy.ts             the claude-proxy entrypoint
   launch-config.ts     reads the AOE_PROXY_LAUNCH_CONFIG file
-  interpreters.ts      buildInterpreters, the seam for the interpreters
+  interpreters.ts      buildInterpreters: registers the Claude interpreters (behind AOE_CLAUDE_INTERPRETERS)
   proxy-sdk/           the ACP proxy SDK
   interpreters/        Claude lifecycle interpreter, tracker, transcript and journal tailers
 scripts/

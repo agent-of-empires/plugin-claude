@@ -4,7 +4,8 @@
 import { execFile } from "node:child_process";
 import * as fs from "node:fs";
 import * as fsp from "node:fs/promises";
-import { join } from "node:path";
+import { homedir } from "node:os";
+import { join, resolve } from "node:path";
 
 export interface FileSource {
   /** Milliseconds between reads of a file that is not watched. */
@@ -60,6 +61,16 @@ async function orElse<T>(promise: Promise<T>, fallback: T): Promise<T> {
       return fallback;
     }
     throw err;
+  }
+}
+
+/** `CLAUDE_CONFIG_DIR` (a relative path is taken against `cwd`) or `~/.claude`, canonical when it exists. */
+export function claudeStoreRoot(env: NodeJS.ProcessEnv, cwd: string): string {
+  const dir = resolve(cwd, env.CLAUDE_CONFIG_DIR || join(env.HOME || homedir(), ".claude"));
+  try {
+    return fs.realpathSync(dir);
+  } catch {
+    return dir;
   }
 }
 
