@@ -125,9 +125,14 @@ export function installRecordingClaude(home: string): { binDir: string; record: 
 export function makeSandbox(aoe: string): AoeSandbox {
   const home = makeThrowawayHome();
   const { binDir, record } = installRecordingClaude(home);
-  // A login shell would rebuild PATH and could reach a real `claude` ahead of the stub.
+  // A login shell would rebuild PATH and could reach a real `claude` ahead of the stub (macOS
+  // path_helper), so drop `-l` in both the `-lc <cmd>` and the `-l <script>` forms core uses.
   const shell = path.join(home, "plain-shell");
-  fs.writeFileSync(shell, '#!/bin/sh\n[ "${1-}" = -lc ] && { shift; exec /bin/sh -c "$@"; }\nexec /bin/sh "$@"\n', { mode: 0o755 });
+  fs.writeFileSync(
+    shell,
+    '#!/bin/sh\n[ "${1-}" = -lc ] && { shift; exec /bin/sh -c "$@"; }\n[ "${1-}" = -l ] && shift\nexec /bin/sh "$@"\n',
+    { mode: 0o755 },
+  );
   const configDir = path.join(home, ".config", "agent-of-empires");
   fs.mkdirSync(configDir, { recursive: true });
   fs.writeFileSync(
