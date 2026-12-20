@@ -82,11 +82,12 @@ describe("claude terminal launch from the plugin declaration", () => {
     const user = { theme: "dark", hooks: { Stop: [{ hooks: [{ type: "command", command: "echo user-stop" }] }] } };
     fs.writeFileSync(settingsFile, JSON.stringify(user));
 
-    // Launch before `aoe hooks approve`: the stub may or may not run, so the exit status
-    // is not checked, only that the settings file was not written.
+    // Launch before `aoe hooks approve`: core refuses the create, so no stub runs. Assert the
+    // refusal, otherwise an unrelated add failure would pass this case without testing the gate.
     fs.mkdirSync(path.join(box.home, "proj-unapproved"));
-    box.run(["add", path.join(box.home, "proj-unapproved"), "--tool", "claude", "--terminal-view", "--launch"]);
-    await waitForRecord(box.record, 3_000).catch(() => undefined);
+    const refused = box.run(["add", path.join(box.home, "proj-unapproved"), "--tool", "claude", "--terminal-view", "--launch"]);
+    expect(refused.status, `${refused.stdout}\n${refused.stderr}`).not.toBe(0);
+    expect(`${refused.stdout}\n${refused.stderr}`).toMatch(/not approved/i);
     settingsBeforeApproval = fs.readFileSync(settingsFile, "utf8");
 
     const approve = box.run(["hooks", "approve"]);
