@@ -200,6 +200,26 @@ describe("sandboxFileSource", () => {
       expect(await source().read(join(dir, "missing"), 0, 3)).toBeNull();
     });
 
+    it.skipIf(!linux || !unprivileged)("find reports a missing root as absent but rejects an unreadable one, and skips an unreadable candidate", async () => {
+      const dir = mkdtempSync(join(tmpdir(), "sandbox-sh-"));
+      mkdirSync(join(dir, "a"));
+      mkdirSync(join(dir, "b"));
+      writeFileSync(join(dir, "b", "t.jsonl"), "x");
+      chmodSync(join(dir, "a"), 0o000);
+      mkdirSync(join(dir, "root"));
+      mkdirSync(join(dir, "root", "p"));
+      writeFileSync(join(dir, "root", "p", "t.jsonl"), "x");
+      chmodSync(join(dir, "root"), 0o000);
+      try {
+        expect(await source().find(join(dir, "nope"), "t.jsonl")).toBeNull();
+        await expect(source().find(join(dir, "root"), "t.jsonl")).rejects.toThrow();
+        expect(await source().find(dir, "t.jsonl")).toBe(`${join(dir, "b")}/t.jsonl`);
+      } finally {
+        chmodSync(join(dir, "a"), 0o700);
+        chmodSync(join(dir, "root"), 0o700);
+      }
+    });
+
     it.skipIf(!linux)("stats the target of a symlink, as read opens it", async () => {
       const dir = mkdtempSync(join(tmpdir(), "sandbox-sh-"));
       writeFileSync(join(dir, "target-file-with-a-long-name"), "12345678");

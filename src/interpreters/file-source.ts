@@ -132,11 +132,15 @@ export const execRunner: Runner = (argv, signal) =>
   });
 
 /**
- * Shell prefix for the lookups: stats `$1` through links (as `find` and `read` do) into `$out`, and exits 0
- * with no output only when the path is missing. Any other failure (a permission error) exits 1. Only the error
- * text at the end of the output counts, because stat also prints the path, which can be named like the message.
+ * Shell prefix for the lookups: runs `probe` (which names `$1`) into `$out`, and exits `absentExit` with no
+ * output only when the path is missing. Any other failure (a permission error) exits 1. Only the error
+ * text at the end of the output counts, because the probe can also print the path, which can be named like the message.
  */
-const STAT_OR_ABSENT = 'out=$(LC_ALL=C stat -L -c %s -- "$1" 2>&1) || { case $out in *": No such file or directory"|*": Not a directory") exit 0;; esac; exit 1; }; ';
+const orAbsent = (probe: string, absentExit: number) =>
+  `out=$(LC_ALL=C ${probe} 2>&1) || { case $out in *": No such file or directory"|*": Not a directory") exit ${absentExit};; esac; exit 1; }; `;
+
+/** Stats `$1` through links (as `find` and `read` do) into `$out`; a missing path exits 0 with no output. */
+const STAT_OR_ABSENT = orAbsent('stat -L -c %s -- "$1"', 0);
 
 const text = (buf: Buffer) => buf.toString("utf8").replace(/\n$/, "");
 
@@ -209,7 +213,9 @@ export function sandboxFileSource(opts: { runtime: string; containerId: string; 
       return store;
     },
     async find(dir, leaf) {
-      const script = 'for d in "$1"/*/; do if [ -f "$d$2" ]; then printf %s "$d$2"; exit 0; fi; done';
+      // List the root first: an unreadable root would otherwise match nothing and look like "no transcript".
+      // An individual candidate that cannot be read is skipped, like the host source does.
+      const script = `${orAbsent('ls -- "$1"', 0)}for d in "$1"/*/; do if [ -f "$d$2" ]; then printf %s "$d$2"; exit 0; fi; done`;
       return (await lookup(exec("sh", "-c", script, "sh", dir, leaf))) || null;
     },
     async stat(path) {
