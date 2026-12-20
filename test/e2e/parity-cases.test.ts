@@ -23,6 +23,11 @@ function titledIds(): Set<string> {
 }
 
 describe("parity case list", () => {
+  it("gives every case a pending or active status", () => {
+    const bad = cases.filter((c) => c.status !== "pending" && c.status !== "active").map((c) => `${c.id}: ${c.status}`);
+    expect(bad).toEqual([]);
+  });
+
   it("has a test for every active case", () => {
     const titled = titledIds();
     const missing = cases.filter((c) => c.status === "active" && !titled.has(c.id)).map((c) => c.id);
