@@ -47,7 +47,7 @@ status = "pending"
 [[case]]
 id = "T10"
 owner = 2
-status = "pending"
+status = "active"
 
 [[case]]
 id = "T11"

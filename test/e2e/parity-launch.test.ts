@@ -11,8 +11,7 @@
 // which needs no second install but shows nothing when the two declarations agree.
 //
 // Rows left pending have no observable here: T9 (`--append-system-prompt` is applied on
-// the sandbox path only), T10 (`--name` needs `session.name_agent_session` and a core
-// attestation not probed yet), T11/T12 (resume and fork argv are not declarable at API 52),
+// the sandbox path only), T11/T12 (resume and fork argv are not declarable at API 52),
 // T18 (the Enter delay is a timing), T39 (recorded stores), T43/T44 (`aoe uninstall`,
 // `agent_hooks`).
 import fs from "node:fs";
@@ -176,5 +175,32 @@ describe("a changed manifest value reaches the launch (the plugin, not core's fa
     const trust = readJson<Trust>(path.join(box.home, ".claude-x.json"));
     expect(trust.projects[launched.project].hasTrustDialogAccepted).toBe(true);
     expect(fs.existsSync(path.join(box.home, ".claude.json"))).toBe(false);
+  });
+});
+
+describe("a typed title names the agent session", () => {
+  let box: AoeSandbox;
+  let argv: string[] = [];
+  const title = "O'Brien's plan";
+
+  beforeAll(async () => {
+    box = makeSandbox(aoe);
+    // makeSandbox seeds a [session] table; a second one would not parse, so extend it.
+    const config = path.join(box.home, ".config/agent-of-empires/config.toml");
+    fs.writeFileSync(config, fs.readFileSync(config, "utf8").replace("[session]\n", "[session]\nname_agent_session = true\n"));
+    install(box);
+    const approve = box.run(["hooks", "approve"]);
+    expect(approve.status, `${approve.stdout}\n${approve.stderr}`).toBe(0);
+    argv = (await launch(box, ["--title", title])).argv;
+  });
+
+  afterAll(() => {
+    if (box) teardownSandbox(box);
+  });
+
+  it("T10 --name carries the typed title as one argument", () => {
+    const at = argv.indexOf("--name");
+    expect(at, `no --name in ${JSON.stringify(argv)}`).toBeGreaterThanOrEqual(0);
+    expect(argv[at + 1], JSON.stringify(argv)).toBe(title);
   });
 });
