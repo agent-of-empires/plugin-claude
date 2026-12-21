@@ -161,7 +161,7 @@ The core pin lives in `tests/aoe-pin.toml` (`version` and `rev`). To bump it:
 3. Refresh the lockfile: `cargo update -p aoe-plugin-api --manifest-path tests/manifest/Cargo.toml`.
 4. Run `npm run test:parity`.
 
-Case list: `tests/parity/cases.toml`.
+Case list: `tests/parity/cases.toml`. Core e2e tests that cannot be ported yet are listed in `tests/parity/ported-from-core.toml`.
 
 The worker build output goes to `.aoe-build/` only.
 
