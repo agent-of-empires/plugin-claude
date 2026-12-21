@@ -8,7 +8,8 @@
 // it. A second HOME installs a staged copy of the manifest with three values changed
 // (yolo flag, hooks file, trust file) and asserts the changed values, and not the
 // fallback's, reach the launch. T10 does the same in its own HOME with the session-name
-// flag (the stub's --help advertises both --name and --x-name). This was cheaper than `aoe plugin disable` before/after,
+// flag (the stub's --help advertises both --name and --x-name). This was cheaper than
+// `aoe plugin disable` before/after,
 // which needs no second install but shows nothing when the two declarations agree.
 //
 // Rows left pending have no observable here: T9 (`--append-system-prompt` is applied on

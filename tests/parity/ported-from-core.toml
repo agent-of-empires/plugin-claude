@@ -1,10 +1,10 @@
-# Ledger of Claude-only core e2e tests that core PR #7625 deleted and that plugin-claude cannot
+# Ledger of Claude-only core e2e tests that core PR #7625 (open) deletes and that plugin-claude cannot
 # port yet (core issue #7626). It is NOT part of cases.toml: it adds no case id and does not
 # change the 50-row assertion. Nothing reads this file; it is a to-do list for later ports.
 #
 # Originals: `git show cbf5001c80:tests/e2e/<file>` in agent-of-empires/agent-of-empires.
 #
-# Also deleted by core PR #7625 and not listed as blocked here, because the issue says they are
+# Also deleted by core PR #7625 (open) and not listed as blocked here, because the issue says they are
 # covered elsewhere:
 #   - cli_fork_from_inherits_source_session_sandbox_in_both_directions: a core unit test
 #     covers the inheritance (cli_fork_inherits_sandbox_image_extra_env_and_hook_env).
@@ -54,7 +54,7 @@ blocked_by = "plugin-claude #3 (resume and pre-minted id declarations); core #53
 missing = "A plugin declaration of the pinned `--session-id` and resume argv, and core support to resolve `agent_detect_as` aliases to a plugin-declared tool. The core helper assert_pins_survive_restart has no plugin-side equivalent."
 
 [[test]]
-name = "local_restart_settles_transient_probe_failure_before_exit"
+name = "local_restart_settles_transient_probe_failure_before_exit" # renamed on core main by #7674 to daemon_restart_settles_transient_probe_failure_without_replaying
 file = "tests/e2e/resume_fallback.rs"
 line = 128
 asserts = """
