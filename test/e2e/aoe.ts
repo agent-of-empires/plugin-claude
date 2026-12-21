@@ -127,7 +127,7 @@ export function installRecordingClaude(home: string): { binDir: string; record: 
   const script = [
     "#!/bin/sh",
     `case "$1" in`,
-    `  --help) printf '%s\\n' '  --name <name>'; exit 0;;`,
+    `  --help) printf '%s\\n' '  --name <name>' '  --x-name <name>'; exit 0;;`,
     `  --version) echo '2.0.0 (Claude Code)'; exit 0;;`,
     `esac`,
     `printf '%s\\n' "$0" "$@" > '${record}.tmp'`,

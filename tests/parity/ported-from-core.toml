@@ -4,13 +4,14 @@
 #
 # Originals: `git show cbf5001c80:tests/e2e/<file>` in agent-of-empires/agent-of-empires.
 #
-# Also deleted by #7626 and not listed as blocked here, because the issue says they are
+# Also deleted by core PR #7625 and not listed as blocked here, because the issue says they are
 # covered elsewhere:
 #   - cli_fork_from_inherits_source_session_sandbox_in_both_directions: a core unit test
 #     covers the inheritance (cli_fork_inherits_sandbox_image_extra_env_and_hook_env).
 #   - fork_structured_e2e.rs: restored in core on a neutral agent (the structured fork
 #     handshake tests run on fake-agent).
 # The typed-title test (test_a_typed_title_names_the_agent_session) is ported as case T10.
+# T10 drives `aoe add --title` where the original typed the title into the TUI New Session dialog.
 #
 # Common gap: the plugin manifest declares no session id capture, resume, fork or native
 # store yet (plugin-claude #3, #4, #12; core #5313, #5314). The shipped declarations are

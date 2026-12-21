@@ -7,7 +7,8 @@
 // same values as aoe-plugin.toml, so a green case alone would not prove the plugin drives
 // it. A second HOME installs a staged copy of the manifest with three values changed
 // (yolo flag, hooks file, trust file) and asserts the changed values, and not the
-// fallback's, reach the launch. This was cheaper than `aoe plugin disable` before/after,
+// fallback's, reach the launch. T10 does the same in its own HOME with the session-name
+// flag (the stub's --help advertises both --name and --x-name). This was cheaper than `aoe plugin disable` before/after,
 // which needs no second install but shows nothing when the two declarations agree.
 //
 // Rows left pending have no observable here: T9 (`--append-system-prompt` is applied on
@@ -178,7 +179,7 @@ describe("a changed manifest value reaches the launch (the plugin, not core's fa
   });
 });
 
-describe("a typed title names the agent session", () => {
+describe("a typed title names the agent session through the declared flag", () => {
   let box: AoeSandbox;
   let argv: string[] = [];
   const title = "O'Brien's plan";
@@ -188,7 +189,12 @@ describe("a typed title names the agent session", () => {
     // makeSandbox seeds a [session] table; a second one would not parse, so extend it.
     const config = path.join(box.home, ".config/agent-of-empires/config.toml");
     fs.writeFileSync(config, fs.readFileSync(config, "utf8").replace("[session]\n", "[session]\nname_agent_session = true\n"));
-    install(box);
+    expect(fs.readFileSync(config, "utf8")).toContain("name_agent_session = true");
+    install(box, (text) => {
+      const from = 'session_name_flag = "--name"';
+      if (!text.includes(from)) throw new Error(`aoe-plugin.toml no longer holds ${from}`);
+      return text.replace(from, 'session_name_flag = "--x-name"');
+    });
     const approve = box.run(["hooks", "approve"]);
     expect(approve.status, `${approve.stdout}\n${approve.stderr}`).toBe(0);
     argv = (await launch(box, ["--title", title])).argv;
@@ -198,9 +204,10 @@ describe("a typed title names the agent session", () => {
     if (box) teardownSandbox(box);
   });
 
-  it("T10 --name carries the typed title as one argument", () => {
-    const at = argv.indexOf("--name");
-    expect(at, `no --name in ${JSON.stringify(argv)}`).toBeGreaterThanOrEqual(0);
+  it("T10 the declared name flag carries the typed title as one argument", () => {
+    const at = argv.indexOf("--x-name");
+    expect(at, `no --x-name in ${JSON.stringify(argv)}`).toBeGreaterThanOrEqual(0);
     expect(argv[at + 1], JSON.stringify(argv)).toBe(title);
+    expect(argv).not.toContain("--name");
   });
 });
