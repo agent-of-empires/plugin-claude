@@ -10,12 +10,17 @@
 #     covers the inheritance (cli_fork_inherits_sandbox_image_extra_env_and_hook_env).
 #   - fork_structured_e2e.rs: restored in core on a neutral agent (the structured fork
 #     handshake tests run on fake-agent).
-# The typed-title test (test_a_typed_title_names_the_agent_session) is ported as case T10.
-# T10 drives `aoe add --title` where the original typed the title into the TUI New Session dialog.
+# Ported out of the original list of 8 (now 6 blocked here):
+#   - test_a_typed_title_names_the_agent_session is case T10. It drives `aoe add --title`
+#     where the original typed the title into the TUI New Session dialog.
+#   - fork_from_mismatched_tool_is_refused_at_launch is case T12 (test/e2e/parity-fork.test.ts).
 #
-# Common gap: the plugin manifest declares no session id capture, resume, fork or native
-# store yet (plugin-claude #3, #4, #12; core #5313, #5314). The shipped declarations are
-# launch, hooks and trust only, so these flows have no plugin-declared surface to assert on.
+# Common gap (core v1.31.0): resume and capture are declarable at plugin API 62 and 72
+# (core #7485, #7660 merged), but this plugin declares neither. The plugin capture backends
+# are only `omp` or `extension_sidecar`, and declaring capture makes core skip native store
+# routing (CLAUDE_CONFIG_DIR; src/session/instance/execution.rs:2330-2340 at v1.31.0), which
+# conflicts with the store test below. Fork declarations (core #5314) are still open.
+# Recovery policy (core #7480) and extension_sidecar capture (core #7480, #7481) are open.
 
 [[test]]
 name = "claude_shared_project_correlation_variant1_sidecar_authoritative"
@@ -26,8 +31,8 @@ Two Claude sessions share one project. Each has a hook sidecar that reports its 
 After the TUI loads them, each session's stored id equals its own sidecar id, even when one
 session has no transcript file and a peer's transcript exists.
 """
-blocked_by = "plugin-claude #3 (identity capture declarations); core #5313 (capture declarations for hook-sidecar backends). Core #6060 (capture from the plugin hook sidecar) is merged, but the plugin declares no capture yet."
-missing = "A plugin capture declaration that selects the hook sidecar as the id source, a Claude hook shim that writes per-pane sidecars, and a way to read each session's stored agent_session_id (core fixture: agent_session_id_of)."
+blocked_by = "plugin-claude #3 (identity capture declarations); core #7480 and #7481 (open: extension_sidecar capture). The plugin capture backends are only omp or extension_sidecar, so the Claude hook sidecar is not a declarable source yet."
+missing = "An extension_sidecar capture declaration, a daemon-only poller to resolve the sidecar ids (unverified: core src/server/reload.rs:2497), a Claude hook shim that writes per-pane sidecars, and a way to read each session's stored agent_session_id (core fixture: agent_session_id_of)."
 
 [[test]]
 name = "claude_shared_project_correlation_variant2_filesystem_scan_rejected"
@@ -38,7 +43,7 @@ Same two-session setup, but session A has no sidecar. A keeps its launch-pinned 
 its own and the peer's transcript files exist: shared transcript files are not an identity
 source. The peer still resolves from its own sidecar.
 """
-blocked_by = "plugin-claude #3; core #5313 (and #6060 as above)."
+blocked_by = "plugin-claude #3; core #5313, #7480 and #7481 (as variant 1)."
 missing = "Same as variant 1, plus a launch-time pre-minted session id declaration (core #5313) so there is a pinned id to keep."
 
 [[test]]
@@ -50,8 +55,8 @@ A custom agent (`custom_agents` plus `agent_detect_as` mapped onto claude) resol
 alias, not the raw tool name. Its launch pins a `--session-id`, and after a stop and restart
 the same id is pinned again (core issues #3576 and #3638).
 """
-blocked_by = "plugin-claude #3 (resume and pre-minted id declarations); core #5313 (pre-minted ids), #5314 (resume selectors and managed argv)."
-missing = "A plugin declaration of the pinned `--session-id` and resume argv, and core support to resolve `agent_detect_as` aliases to a plugin-declared tool. The core helper assert_pins_survive_restart has no plugin-side equivalent."
+blocked_by = "plugin-claude #3 (resume and pre-minted id declarations); core #5313 (pre-minted ids), #7480 (recovery policy). Resume is declarable at API 62 (core #7485), the recovery policy is not."
+missing = "A plugin declaration of the pinned `--session-id` and resume argv, a recovery policy declaration (core #7480), and core support to resolve `agent_detect_as` aliases to a plugin-declared tool. The core helper assert_pins_survive_restart has no plugin-side equivalent."
 
 [[test]]
 name = "local_restart_settles_transient_probe_failure_before_exit" # renamed on core main by #7674 to daemon_restart_settles_transient_probe_failure_without_replaying
@@ -60,10 +65,11 @@ line = 128
 asserts = """
 A session with a stored id of unknown provenance is restarted while the tmux liveness probe
 fails four times after launch. The restart is still refused as uncertain and prints "Restart
-finalization is pending" once, no reservation is left on the row, the stored id and transcript
+outcome unconfirmed" (core main text; v1.30.0 printed "Restart finalization is pending"), no
+reservation is left on the row, the stored id and transcript
 are unchanged, and the agent was launched with `--resume`.
 """
-blocked_by = "plugin-claude #3 (resume declarations); core #5314 (resume selectors and managed argv)."
+blocked_by = "plugin-claude #3 (resume declarations); core #7480 (recovery policy). Resume is declarable at API 62 (core #7485), but declaring capture also changes store routing (see the header)."
 missing = "Plugin-declared resume argv (`--resume <id>`), a fake agent that logs its args, a tmux shim that fails the window_linked probe, and direct edits of the stored session row (core fixtures: patch_session, seed_claude_transcript)."
 
 [[test]]
@@ -76,21 +82,8 @@ The restart succeeds without "Restart finalization is pending", launches the age
 `--resume <stored id>`, keeps the stored id, records the default resume intent and leaves the
 transcript file byte for byte unchanged.
 """
-blocked_by = "plugin-claude #3; core #5314."
+blocked_by = "plugin-claude #3; core #7480 (recovery policy)."
 missing = "Same as the previous entry: plugin-declared resume argv and the row-patching fixtures."
-
-[[test]]
-name = "fork_from_mismatched_tool_is_refused_at_launch"
-file = "tests/e2e/fork_cli.rs"
-line = 198
-asserts = """
-`aoe add --tool gemini --fork-from <claude parent>` creates the session, but the launch is
-refused because a captured id is agent-specific. The core issue notes that the add-time gate is
-covered on codex and `execution_identity_matches` covers the agent comparison; only this
-launch-time half is deleted.
-"""
-blocked_by = "plugin-claude #3 (fork and identity declarations); core #5314 (fork declarations)."
-missing = "A claude parent row with a captured id (core fixture: seed_parent), a plugin fork declaration so claude counts as a qualified parent, and a dispatch marker for the refused tool (core fixtures: install_dispatch_marker, assert_launch_refused)."
 
 [[test]]
 name = "selected_claude_store_survives_stop_and_respawn"
@@ -102,5 +95,5 @@ After the worker is stopped (session dormant, runner dead) and spawned again, th
 process still gets `CLAUDE_CONFIG_DIR` set to the selected store, and the worker loads the
 session a second time.
 """
-blocked_by = "plugin-claude #12 (native store declaration); plugin-claude #4 (credentials and provider routing) for the store handoff."
-missing = "A plugin native store declaration that core hands to the adapter env, a Node ACP shim that captures its env before exec, and a daemon with worker registry access (core fixtures: asserted_claude_store_harness, capture_files, wait_for_session_loads)."
+blocked_by = "plugin-claude #12 (native store declaration), #4 (credentials and provider routing). The native store only routes while capture is undeclared (core src/session/instance/execution.rs:2330-2340 at v1.31.0), so it cannot be declared together with capture or resume."
+missing = "A plugin native store declaration that core hands to the adapter env, serve HTTP, a vendored fake ACP agent (core web/tests/helpers/fakeAcpAgent.mjs) that records its env, and a daemon with worker registry access (core fixtures: asserted_claude_store_harness, capture_files, wait_for_session_loads)."
