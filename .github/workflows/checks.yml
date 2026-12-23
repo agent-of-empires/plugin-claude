@@ -83,8 +83,10 @@ jobs:
           SENSITIVE='tmux|launch|proxy|^scripts/|^test/e2e/|^tests/|^\.github/workflows/checks\.yml$'
           run=true
           if labels=$(gh api "repos/$GITHUB_REPOSITORY/issues/$PR/labels" --jq '.[].name') &&
+             changed=$(gh api "repos/$GITHUB_REPOSITORY/pulls/$PR" --jq .changed_files) &&
              files=$(gh api --paginate "repos/$GITHUB_REPOSITORY/pulls/$PR/files" --jq '.[] | .filename, .previous_filename // empty'); then
             if grep -qx ci-macos <<<"$labels"; then echo "macOS runs: ci-macos label"
+            elif [ "$changed" -ge 3000 ]; then echo "macOS runs: file list capped at 3000"
             elif grep -Eq "$SENSITIVE" <<<"$files"; then echo "macOS runs: macOS-sensitive path"
             else run=false; echo "macOS skipped: runs post-merge on main. Add ci-macos and re-run this job to run it here."
             fi
