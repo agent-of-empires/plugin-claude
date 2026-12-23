@@ -140,6 +140,19 @@ export function installRecordingClaude(home: string): { binDir: string; record: 
 }
 
 /**
+ * Install a stub named `name` in the sandbox PATH dir. It answers `--version` with exit 0 and
+ * otherwise writes `dispatched` to the returned marker file, so a test can show it never ran.
+ */
+export function installMarkerStub(home: string, name: string): string {
+  const binDir = path.join(home, "path-bin");
+  const marker = path.join(home, `${name}.dispatched`);
+  fs.mkdirSync(binDir, { recursive: true });
+  const script = `#!/bin/sh\n[ "$1" = --version ] && exit 0\nprintf dispatched > '${marker}'\n`;
+  fs.writeFileSync(path.join(binDir, name), script, { mode: 0o755 });
+  return marker;
+}
+
+/**
  * Make a short-path HOME that holds a recording `claude`, a private tmux socket and a
  * seeded config, and return a runner for the pinned aoe binary inside it. The config
  * dir is created up front so macOS picks the XDG layout, as Linux does.
