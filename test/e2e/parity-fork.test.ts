@@ -63,6 +63,13 @@ describe("a fork into a different tool", () => {
   it("T12 launching the forked child under another tool is refused and changes nothing", () => {
     const start = box.run(["session", "start", "MismatchChild"]);
     expect(start.status, `${start.stdout}\n${start.stderr}`).not.toBe(0);
+    // The refusal must be the fork identity check, not an unrelated start failure such as the
+    // cli_terminal_start capability check: the launch's "execution identity ... differs from this
+    // launch" refusal (v1.30.0 and v1.31.0), or the "would launch agent ... parent session runs
+    // agent" fork mismatch.
+    expect(`${start.stdout}${start.stderr}`).toMatch(
+      /execution identity, store or working directory differs from this launch|would launch agent '[^']+'.*parent\s+session runs agent/s,
+    );
     expect(fs.existsSync(marker), "the gemini stub must not run").toBe(false);
     const after = child();
     for (const field of IDENTITY_FIELDS) expect(after[field], field).toEqual(before[field]);
