@@ -22,11 +22,17 @@ describe("a fork into a different tool", () => {
   let project = "";
   let before: Record<string, unknown> = {};
 
-  const sessions = () =>
-    JSON.parse(fs.readFileSync(path.join(box.home, ".config/agent-of-empires/profiles/default/sessions.json"), "utf8")) as Record<
-      string,
-      unknown
-    >[];
+  // A fresh HOME has no default_profile, so core bootstraps a profile named `main` (the core
+  // harness pins `default`); read whichever single profile dir holds a sessions.json.
+  const sessions = () => {
+    const profiles = path.join(box.home, ".config/agent-of-empires/profiles");
+    const files = fs
+      .readdirSync(profiles)
+      .map((name) => path.join(profiles, name, "sessions.json"))
+      .filter((file) => fs.existsSync(file));
+    if (files.length !== 1) throw new Error(`expected one sessions.json under ${profiles}, found ${JSON.stringify(files)}`);
+    return JSON.parse(fs.readFileSync(files[0], "utf8")) as Record<string, unknown>[];
+  };
   const child = () => {
     const row = sessions().find((session) => session.title === "MismatchChild");
     if (!row) throw new Error("MismatchChild is not in sessions.json");
