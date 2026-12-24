@@ -1,5 +1,6 @@
 import { claudeStoreRoot, hostFileSource, sandboxFileSource } from "./interpreters/file-source.js";
 import { createClaudeLifecycle } from "./interpreters/claude-lifecycle.js";
+import { createClaudeToolCalls } from "./interpreters/claude-tool-calls.js";
 import { LoadWindow, sniffLines } from "./interpreters/load-window.js";
 import { createRateLimit } from "./interpreters/rate-limit.js";
 import { createTurnError } from "./interpreters/turn-error.js";
@@ -19,7 +20,7 @@ const INTERPRETERS_ENV = "AOE_CLAUDE_INTERPRETERS";
  * set in its hello while they run. Core drops the connection on an unclaimed primitive, and
  * skips its own parsing of a claimed one, so a claim the interpreters never send loses data.
  */
-export const HANDLES: readonly Primitive[] = ["background_task", "workflow_run", "wakeup", "monitor", "rate_limit", "turn_error", "ephemeral"];
+export const HANDLES: readonly Primitive[] = ["background_task", "workflow_run", "wakeup", "monitor", "rate_limit", "turn_error", "ephemeral", "parent_tool_call", "memory_recall"];
 
 export interface BuiltInterpreters {
   interpreters: Interpreter[];
@@ -55,7 +56,7 @@ export function buildInterpreters(
   process.stdin.on("data", sniff);
   return {
     // The lifecycle interpreter runs first: it feeds the load window every agent frame.
-    interpreters: [createClaudeLifecycle(tracker, Date.now, loadWindow), createRateLimit(loadWindow)],
+    interpreters: [createClaudeLifecycle(tracker, Date.now, loadWindow), createRateLimit(loadWindow), createClaudeToolCalls(loadWindow)],
     promptErrorInterpreters: [createTurnError()],
     handles: [...HANDLES],
     dispose() {

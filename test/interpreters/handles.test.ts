@@ -3,6 +3,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { HANDLES } from "../../src/interpreters";
 import { createClaudeLifecycle } from "../../src/interpreters/claude-lifecycle";
+import { createClaudeToolCalls } from "../../src/interpreters/claude-tool-calls";
 import { createRateLimit } from "../../src/interpreters/rate-limit";
 import { createTurnError } from "../../src/interpreters/turn-error";
 import { Tracker } from "../../src/interpreters/tracker";
@@ -44,16 +45,19 @@ describe("handles", () => {
   it("equals the set of primitives the interpreters emit", () => {
     const interpret = createClaudeLifecycle(tracker, () => Date.parse("2026-12-19T10:00:00Z"));
     const rateLimit = createRateLimit();
+    const toolCalls = createClaudeToolCalls();
     const emitted = [
       metadata("tc-1", "Bash", { backgroundTaskId: "b1" }),
       metadata("tc-2", "Workflow", { status: "async_launched", taskId: "t2", runId: "r2", workflowName: "W" }),
       metadata("tc-1", "TaskStop", { task_id: "b1", message: "Successfully stopped task b1" }),
       frame({ sessionUpdate: "tool_call", toolCallId: "tc-3", title: "ScheduleWakeup", rawInput: { delaySeconds: 60 } }),
       frame({ sessionUpdate: "tool_call", toolCallId: "tc-4", title: "Monitor", rawInput: { description: "d" } }),
+      frame({ sessionUpdate: "tool_call", toolCallId: "tc-5", title: "Task", _meta: { claudeCode: { parentToolUseId: "tc-1" } } }),
+      frame({ sessionUpdate: "tool_call", toolCallId: "tc-6", title: "memory_recall", _meta: { claudeCode: { toolName: "memory_recall" } } }),
       frame({ sessionUpdate: "usage_update", used: 1, size: 2, _meta: { "_claude/rateLimit": { status: "rejected", resetsAt: 4_102_444_800 } } }),
-    ].flatMap((f) => [...interpret(f), ...rateLimit(f)]);
+    ].flatMap((f) => [...interpret(f), ...rateLimit(f), ...toolCalls(f)]);
     emitted.push(...createTurnError()({ sessionId: SESSION, error: { code: -32603, message: "limit", data: { errorKind: "rate_limit" } } }));
-    expect(emitted).toHaveLength(7);
+    expect(emitted).toHaveLength(9);
     const seen = new Set(emitted.flatMap(claimed));
     for (const key of seen) {
       expect(HANDLES, `emitted ${key} is not claimed`).toContain(key);

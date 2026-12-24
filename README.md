@@ -63,6 +63,17 @@ drops its own tailer.
   `ephemeral` frames. It is off because core still parses Claude's own
   `_meta` on a proxied stream and would emit each of these twice. The flag goes away
   once core gates both that parsing and `spawn_task_tailer` on `is_proxied()`.
+  The same flag turns on the tool-call interpreter (`src/interpreters/claude-tool-calls.ts`),
+  which emits one `tool_call` per source frame, a copy of every field core maps from the adapter's update plus
+  `_meta.aoe`: `parent_tool_call` from `claudeCode.parentToolUseId`, `memory_recall` from the
+  `memory_recall` tool, `plan_proposal` from the `ExitPlanMode` plan, and `tool_presentation`
+  (label only: the plugin sets no `role`) for `Skill`, `claude-skill` and `Workflow`. A Write's
+  `toolResponse` (create or update) becomes a standard `diff` content block on a
+  `tool_call_update`, each side capped at 16 KiB as in core, unless the frame has a diff
+  already. Frames of a session that is loading emit nothing. Still in core: the heartbeat
+  filter (plugin-claude#67), the AskUserQuestion preview and split and the ExitPlanMode
+  approval plan (agent-of-empires#7837), and the compaction text (the adapter already sends
+  a typed `compaction_update`, so no frame is needed).
 - Fds: fd 9 is passed to the adapter at the same number only when the adapter
   argv has `--env-file /dev/fd/9` or `--env-file=/dev/fd/9` (the sandbox
   contract). A bare `/dev/fd/9` passes nothing, and no other extra fd is passed.
@@ -128,7 +139,7 @@ src/
   launch-config.ts     reads the AOE_PROXY_LAUNCH_CONFIG file
   interpreters.ts      buildInterpreters: registers the Claude interpreters (behind AOE_CLAUDE_INTERPRETERS)
   proxy-sdk/           the ACP proxy SDK
-  interpreters/        Claude lifecycle interpreter, tracker, transcript and journal tailers
+  interpreters/        Claude lifecycle and tool-call interpreters, tracker, transcript and journal tailers
 scripts/
   write-aoe-wrapper.mjs generates the plugin-relative launchers
   bench-proxy.mjs      added latency and peak RSS of claude-proxy (CI parity job)
