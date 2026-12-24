@@ -9,7 +9,7 @@ import { expect } from "vitest";
 import { createProxy, type Proxy, type ProxyOptions } from "../../src/proxy-sdk/index";
 
 export const ADAPTER = fileURLToPath(new URL("./fixtures/adapter.mjs", import.meta.url));
-export const SCHEMA_PATH = fileURLToPath(new URL("../../src/proxy-sdk/schema/aoe-meta-v3.schema.json", import.meta.url));
+export const SCHEMA_PATH = fileURLToPath(new URL("../../src/proxy-sdk/schema/aoe-meta-v4.schema.json", import.meta.url));
 
 export function tempDir(): string {
   return mkdtempSync(join(tmpdir(), "proxy-sdk-"));

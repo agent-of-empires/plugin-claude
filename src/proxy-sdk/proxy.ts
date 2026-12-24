@@ -10,7 +10,7 @@ import { KeyGenerator, buildFrame, hasRawValueKey, idKey, injectHello, isObject,
 import { LeaseManager } from "./leases.js";
 import { LineSplitter, splitDelimiter } from "./lines.js";
 import { TRACE_ENV, openTrace, type Trace } from "./trace.js";
-import type { Emission, ProxyOptions } from "./types.js";
+import type { Emission, PromptFailure, ProxyOptions } from "./types.js";
 import { FrameWriter } from "./writer.js";
 
 const SIGNALS = ["SIGINT", "SIGTERM", "SIGHUP"] as const;
@@ -77,6 +77,8 @@ export class Proxy {
   private readonly opts: ProxyOptions;
   private readonly keys = new KeyGenerator();
   private readonly pendingInitialize = new Set<string>();
+  /** Client `session/prompt` request ids without a response, to their session id. */
+  private readonly pendingPrompts = new Map<string, string>();
   private readonly input;
   private readonly output;
   private adapterCount = 0;
@@ -88,6 +90,10 @@ export class Proxy {
   private fail: (err: Error) => void = () => undefined;
 
   constructor(opts: ProxyOptions) {
+    // Core refuses this hello: only a `background_task` `ended` ends a claimed monitor.
+    if (opts.handles?.includes("monitor") && !opts.handles.includes("background_task")) {
+      throw new Error("handles: monitor needs background_task");
+    }
     this.opts = opts;
     this.input = opts.input ?? process.stdin;
     this.output = opts.output ?? process.stdout;
@@ -252,7 +258,7 @@ export class Proxy {
       const clientSplitter = new LineSplitter();
       const onClientData = (chunk: Buffer) => {
         for (const line of clientSplitter.push(chunk)) {
-          this.trackInitialize(line);
+          this.trackRequest(line);
           toChild(line);
         }
         applyBackpressure(this.input, childWriter, () => !settled);
@@ -280,7 +286,10 @@ export class Proxy {
           // Not a complete frame, but core's line reader still delivers it, so it is
           // stripped too. Emit nothing after it.
           const tail = parse(rest);
-          const out = tail ? this.vet(rest, tail) : this.vetBatch(rest);
+          let out = tail ? this.vet(rest, tail) : this.vetBatch(rest);
+          if (out && tail && !("method" in tail) && !this.promptResponse(tail)) {
+            out = null;
+          }
           if (out && !this.failure) {
             this.writeToWorker(out);
           }
@@ -411,12 +420,48 @@ export class Proxy {
     return this.failure ? null : out;
   }
 
-  private trackInitialize(line: Buffer): void {
+  private trackRequest(line: Buffer): void {
     const value = parse(line);
-    const key = value && value.method === "initialize" ? idKey(value.id) : null;
-    if (key) {
-      this.pendingInitialize.add(key);
+    const key = value ? idKey(value.id) : null;
+    if (!value || !key) {
+      return;
     }
+    if (value.method === "initialize") {
+      this.pendingInitialize.add(key);
+    } else if (value.method === "session/prompt" && this.opts.promptErrorInterpreters?.length) {
+      const sessionId = isObject(value.params) ? value.params.sessionId : undefined;
+      if (typeof sessionId === "string" && sessionId !== "") {
+        this.pendingPrompts.set(key, sessionId);
+      }
+    }
+  }
+
+  /** Queues the prompt-error interpreters' frames ahead of the error response. False after failing the run. */
+  private interpretPromptError(failure: PromptFailure): boolean {
+    try {
+      for (const interpret of this.opts.promptErrorInterpreters ?? []) {
+        for (const emission of interpret(failure)) {
+          this.emit(emission);
+        }
+      }
+    } catch (err) {
+      this.fail(err instanceof Error ? err : new Error(String(err)));
+      return false;
+    }
+    return true;
+  }
+
+  /** Runs the prompt-error interpreters when `value` answers a pending session/prompt with an error. False after failing the run. */
+  private promptResponse(value: Record<string, unknown>): boolean {
+    const key = idKey(value.id);
+    const sessionId = key ? this.pendingPrompts.get(key) : undefined;
+    if (key && sessionId !== undefined) {
+      this.pendingPrompts.delete(key);
+      if (isObject(value.error)) {
+        return this.interpretPromptError({ sessionId, error: value.error });
+      }
+    }
+    return true;
   }
 
   private agentLine(line: Buffer): void {
@@ -445,7 +490,10 @@ export class Proxy {
       } else if (!("method" in value)) {
         const key = idKey(value.id);
         if (key && this.pendingInitialize.delete(key) && isObject(value.result) && !("error" in value)) {
-          out = injectHello(line, this.opts.pluginId);
+          out = injectHello(line, this.opts.pluginId, this.opts.handles);
+        }
+        if (!this.promptResponse(value)) {
+          return;
         }
       }
     }

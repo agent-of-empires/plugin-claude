@@ -73,8 +73,8 @@ mod tests {
         assert_eq!(acp.id, "claude");
         assert_eq!(acp.aliases, ["claude-code"]);
         assert_eq!(acp.failure_policy, AcpFailurePolicy::NeutralBoot);
-        assert_eq!(acp.proxy.protocol_version, 1);
-        assert_eq!(acp.proxy.primitive_schema_version, 3);
+        assert_eq!(acp.proxy.protocol_version, 2);
+        assert_eq!(acp.proxy.primitive_schema_version, 4);
         assert!(manifest
             .capabilities
             .iter()
@@ -195,7 +195,6 @@ mod tests {
         assert_eq!(hooks.events[1].waiting_tools, ["AskUserQuestion"]);
     }
 
-    /// The built launcher cannot be asserted here; the path must stay plugin-relative.
     /// The plugin declares pane detection: native_or_pane with a bounded flat rule list.
     #[test]
     fn shipped_manifest_declares_pane_detection() {
@@ -218,6 +217,37 @@ mod tests {
             .any(|cap| cap.as_str() == "session.integration"));
     }
 
+    /// The profile carries core's Claude sign-in steps, startup hints and wording (core #7705).
+    #[test]
+    fn shipped_manifest_declares_claude_profile() {
+        let manifest: PluginManifest = toml::from_str(MANIFEST).expect("manifest must parse");
+        let profile = manifest
+            .agent_integrations
+            .first()
+            .expect("the manifest must declare the claude agent integration")
+            .profile
+            .as_ref()
+            .expect("the claude tool needs a profile table");
+        assert_eq!(profile.use_agent_wording, Some(false));
+        let sign_in = profile.sign_in.as_ref().expect("the profile needs sign_in");
+        assert_eq!(sign_in.command, "claude auth login");
+        assert_eq!(sign_in.api_key_env, "ANTHROPIC_API_KEY");
+        assert_eq!(sign_in.sandbox_command, None);
+        let matches: Vec<&str> = profile
+            .startup_error_hints
+            .iter()
+            .map(|hint| hint.pattern.as_str())
+            .collect();
+        assert_eq!(
+            matches,
+            ["native binary failed to launch", "exists but failed to launch"]
+        );
+        // A declared profile replaces core's Claude profile, so its presentation fields must be kept.
+        assert_eq!(profile.parent_meta_namespaces, ["claudeCode"]);
+        assert!(profile.supports_exit_plan_mode && profile.supports_subagents && profile.todos);
+    }
+
+    /// The built launcher cannot be asserted here; the path must stay plugin-relative.
     #[test]
     fn proxy_command_is_plugin_relative() {
         let manifest: PluginManifest = toml::from_str(MANIFEST).expect("manifest must parse");
@@ -296,15 +326,15 @@ provider_versions = [">=1.0.0"]
         }
     }
 
-    /// The pinned host (API 53) accepts API 52 manifests, so the shipped manifest must validate cleanly there.
+    /// The shipped manifest must validate cleanly against the pinned host (API 74).
     #[test]
     fn manifest_validates_against_pinned_host() {
         let manifest: PluginManifest = toml::from_str(MANIFEST)
             .expect("plugin manifest must parse against the pinned AoE schema");
         if let Err(error) = manifest.validate() {
-            panic!("the manifest must validate against the API 53 host as an API 52 manifest: {error:?}");
+            panic!("the manifest must validate against the pinned API 74 host: {error:?}");
         }
-        assert_eq!(manifest.api_version, 52);
+        assert_eq!(manifest.api_version, 74);
         assert_eq!(manifest.id.to_string(), "agent-of-empires.claude");
         assert!(manifest.commands.is_empty());
         assert!(manifest.settings.is_empty());

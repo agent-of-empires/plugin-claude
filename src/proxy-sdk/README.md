@@ -1,6 +1,6 @@
 # ACP proxy SDK
 
-An inline stdio proxy between the aoe worker (the proxy's own stdin/stdout, NDJSON) and a spawned ACP adapter (stderr inherited). It relays both directions byte for byte, except that it strips `_meta.aoe` from adapter `session/update` frames, including an unterminated last line and the `session/update` elements of a batch array, which are stripped but not counted because core's runner drops array lines (an adapter cannot forge primitives core trusts as proxy-validated). It only does four things: strip that key, add the `_meta.aoe.proxy` hello to the initialize result, run interpreters over agent-to-client frames, and manage leases. Contract: core `docs/development/internals/acp-primitive-contract.md`. The vendored schema (`schema/aoe-meta-v3.schema.json`) is pinned to core v1.29.0 (commit beca877475b1bc26eb7e474aa1d761ac3a4ee768).
+An inline stdio proxy between the aoe worker (the proxy's own stdin/stdout, NDJSON) and a spawned ACP adapter (stderr inherited). It relays both directions byte for byte, except that it strips `_meta.aoe` from adapter `session/update` frames, including an unterminated last line and the `session/update` elements of a batch array, which are stripped but not counted because core's runner drops array lines (an adapter cannot forge primitives core trusts as proxy-validated). It only does four things: strip that key, add the `_meta.aoe.proxy` hello to the initialize result, run interpreters over agent-to-client frames, and manage leases. Contract: core `docs/development/internals/acp-primitive-contract.md`. The vendored schema (`schema/aoe-meta-v4.schema.json`) is core's `assets/aoe-meta-v4.schema.json` at commit 53a35e4b28ed7f1eb9b23fbda158655d3d7e2383 (after core #7619 and #7705).
 
 ```ts
 import { createProxy } from "./proxy-sdk/index.js";
@@ -8,6 +8,9 @@ import { createProxy } from "./proxy-sdk/index.js";
 const proxy = createProxy({
   pluginId: "claude",
   command: "claude-agent-acp",
+  // The primitives the interpreters emit, sent as the hello's `handles` (default none).
+  // Core drops the connection on an unclaimed primitive (leases and turn_error ride on `ephemeral`). `monitor` needs `background_task`.
+  handles: ["parent_tool_call", "ephemeral"],
   interpreters: [
     // Sync and pure. Runs on agent-to-client frames only; emissions are queued
     // after the source frame, in registration order.
@@ -15,6 +18,9 @@ const proxy = createProxy({
       { sessionId: "s1", update: { sessionUpdate: "tool_call", toolCallId: "c2", title: "T" }, aoe: { parent_tool_call: "c1" } },
     ],
   ],
+  // Sync and pure. Runs on each adapter error response to a client session/prompt;
+  // emissions are queued ahead of that response, so core reads them first (turn_error).
+  promptErrorInterpreters: [({ sessionId, error }) => []],
 });
 // run() starts the adapter and sets up the output writer synchronously, so emit
 // and lease calls are valid right after it. A Proxy is single-use. If run() fails
@@ -33,6 +39,7 @@ process.exitCode = await done; // the adapter's exit status, after output is flu
 - The SDK adds `v`, `key` (`<process-random>:<counter>`) and `after_adapter_sequence` (the adapter `session/update` count so far). Emissions must not set `key` or `after_adapter_sequence`.
 - An adapter `session/update` frame is counted only if it is a notification (no non-null `id`) that has an `update` key (even null) or a `params[1]`, decided on the bytes forwarded to the worker, so a frame whose strip rewrites `1e400` to `null` counts (elements of a top-level batch array are not counted, but each is validated like a single frame: a raw value key anywhere or a non-object update in a `session/update` element fails the run). Any `_meta.aoe` on the update of any `session/update` frame, counted or not (object `params.update` or positional `params[1]`) is removed before it reaches the worker (only that line is re-serialized, so JSON numbers beyond 2^53 elsewhere in it lose precision; an empty `_meta` is dropped). Interpreters still receive the adapter's original frame and raw bytes. A `session/update` whose update is neither an object nor null (core also decodes a sequence form) fails the run and nothing from that line is forwarded, for a complete line and for an unterminated last line alike (one shared check). An adapter line with a `$serde_json::private::` key in any object anywhere in the frame (any depth, including inside arrays and the `method` field) fails the run (core's parser would replace that object with the content of the key's string value). Proxy-emitted frames never take a number.
 - `proxy.emit(emission)` and the lease calls are valid only once `run()` has started successfully; before that, or if `run()` rejected at startup, they throw "proxy is not running". After the run ends, emits are ignored and `leases.acquire` throws. `emit` may be called from any async source. Relayed traffic is flow-controlled: a source is paused while more than 1 MiB is queued for its sink. Interpreter, `emit` and lease frames are not throttled, so their volume is the caller's to bound. Writes go through one FIFO queue of whole lines.
+- The hello is `_meta.aoe.proxy = {plugin_id, protocol_version: 2, primitive_schema_version: 4, handles}`. `createProxy` throws when `handles` has `monitor` without `background_task`.
 - Lease frames carry an empty `agent_message_chunk` marked `ephemeral`, so core applies the lease and drops the frame.
 - `SIGINT`, `SIGTERM` and `SIGHUP` are forwarded to the adapter once, then SIGKILL after `killGraceMs` (default 5000). Client EOF ends the adapter's stdin.
 - `run()` resolves with the adapter's exit status after all output is flushed to the worker. `killGraceMs` bounds both the SIGKILL escalation and the shutdown flush: once the adapter has exited, the worker has `killGraceMs` to drain what is queued. If it stalls longer, the queued output is dropped, the adapter's pipes are destroyed and `run()` rejects with an "output abandoned after killGraceMs" error instead of resolving. A forced pipe close at the deadline (the adapter exited but its stdout stayed open, for example because a subprocess inherited it) also counts as abandoned output and makes `run()` reject.
@@ -52,6 +59,7 @@ The schema cannot express these, so `emit` rejects them:
 - `started` needs `ttl_ms`, an integer in 1..3600000.
 - `ended` must omit `ttl_ms`.
 - `wakeup.at` must be an RFC 3339 timestamp with an offset (checked no stricter than core, so a year with a sign and any digit count, any separator character and any number of fraction digits also pass).
+- `rate_limit.resets_at`, when set, is checked the same way; `rate_limit.window` has at most 64 characters; `rate_limit.status`, `rate_limit.overage` and `turn_error.kind` must be one of the schema's values.
 
 ## Trace
 

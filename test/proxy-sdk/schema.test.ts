@@ -19,6 +19,10 @@ const emissions: Emission[] = [
   { sessionId: "s", update: body, aoe: { workflow_run: { id: "w", state: "started", ttl_ms: 5000, progress: { label: "l", completed: 1, total: 2 } } } },
   { sessionId: "s", update: body, aoe: { wakeup: { at: "2026-12-17T10:00:00Z", reason: null } } },
   { sessionId: "s", update: body, aoe: { monitor: { description: "d" } } },
+  { sessionId: "s", update: body, aoe: { rate_limit: { status: "rejected", resets_at: "2026-12-17T15:00:00Z", window: "five_hour", overage: "rejected" } } },
+  { sessionId: "s", update: body, aoe: { ephemeral: true, rate_limit: { status: "allowed" } } },
+  { sessionId: "s", update: body, aoe: { ephemeral: true, turn_error: { kind: "auth_required", message: "Please run /login" } } },
+  { sessionId: "s", update: body, aoe: { turn_error: { kind: "other", message: null } } },
 ];
 
 function aoeOf(frame: Buffer): Record<string, unknown> {
@@ -30,7 +34,7 @@ describe("schema conformance", () => {
     emissions.forEach((e, i) => {
       const aoe = aoeOf(buildFrame(e, `k:${i}`, 3));
       expect(envelope(aoe), JSON.stringify(envelope.errors)).toBe(true);
-      expect(aoe).toMatchObject({ v: 3, key: `k:${i}`, after_adapter_sequence: 3 });
+      expect(aoe).toMatchObject({ v: 4, key: `k:${i}`, after_adapter_sequence: 3 });
       const lease = aoe.lease as { op?: string } | undefined;
       if (lease) {
         // The schema leaves `op` optional but the contract requires it.
@@ -49,7 +53,11 @@ describe("schema conformance", () => {
     const line = Buffer.from('{"jsonrpc":"2.0","id":1,"result":{"protocolVersion":1}}\n');
     const out = JSON.parse(injectHello(line, "my-plugin").toString("utf8"));
     expect(hello(out.result._meta.aoe.proxy), JSON.stringify(hello.errors)).toBe(true);
-    expect(hello({ plugin_id: " ", protocol_version: 1, primitive_schema_version: 3 })).toBe(false);
+    const claims = (handles: string[]) => hello({ plugin_id: "p", protocol_version: 2, primitive_schema_version: 4, handles });
+    expect(claims(["background_task", "monitor", "rate_limit", "turn_error", "ephemeral"]), JSON.stringify(hello.errors)).toBe(true);
+    expect(claims(["monitor"])).toBe(false);
+    expect(hello({ plugin_id: "p", protocol_version: 2, primitive_schema_version: 4 })).toBe(false);
+    expect(hello({ plugin_id: " ", protocol_version: 2, primitive_schema_version: 4, handles: [] })).toBe(false);
   });
 
   it("rejects what the contract forbids", () => {
@@ -75,6 +83,13 @@ describe("schema conformance", () => {
     expect(bad({ workflow_run: { id: "w", state: "end", ttl_ms: 5 } })).toThrow(/state must be/);
     expect(bad({ background_task: { id: "b", ttl_ms: 5 } })).toThrow(/state must be/);
     expect(() => validateEmission({ sessionId: "", update: body, aoe: {} })).toThrow(/sessionId/);
+    expect(bad({ rate_limit: { status: "blocked" } })).toThrow(/rate_limit: invalid status/);
+    expect(bad({ rate_limit: { status: "rejected", resets_at: "2026-12-17" } })).toThrow(/resets_at/);
+    expect(bad({ rate_limit: { status: "rejected", resets_at: 1766000000 } })).toThrow(/resets_at/);
+    expect(bad({ rate_limit: { status: "rejected", window: "w".repeat(65) } })).toThrow(/window/);
+    expect(bad({ rate_limit: { status: "rejected", overage: "allowed_warning" } })).toThrow(/overage/);
+    expect(bad({ turn_error: { kind: "billing_error" } })).toThrow(/turn_error: invalid kind/);
+    expect(bad({ turn_error: { kind: "other", message: 5 } })).toThrow(/message/);
   });
 
   it("accepts every wakeup.at form core accepts", () => {

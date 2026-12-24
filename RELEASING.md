@@ -42,3 +42,13 @@ the tree hash of the release (`aoe plugin hash`).
 commit. Move the `rev`, run
 `cargo test --manifest-path tests/manifest/Cargo.toml`, and commit the updated
 `Cargo.lock`.
+
+## aoe_version floor
+
+`aoe_version` is `>=1.31.0, <2.0.0` because the plugin speaks proxy protocol 2
+(core #7619), primitive schema 4 and plugin API 74 (core #7705), which no
+release had when it was set. Before the first release with this floor, confirm
+that core v1.31.0 carries #7619 and #7705; if it does not, raise the floor to
+the first release that does. The pin in `tests/aoe-pin.toml` points at core
+main after both PRs (not a release commit yet): move it to the release tag's
+commit then, and the parity smoke (which downloads `v<version>`) goes green.

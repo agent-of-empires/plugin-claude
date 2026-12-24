@@ -11,11 +11,22 @@ const cases = (parse(fs.readFileSync(path.join(here, "../../tests/parity/cases.t
   case: { id: string; status: string }[];
 }).case;
 
+// A string literal is matched first and kept whole, so `//` or `/*` inside one is not a comment.
+const STRING_OR_COMMENT = /("(?:\\.|[^"\\\n])*"|'(?:\\.|[^'\\\n])*'|`(?:\\.|[^`\\])*`)|\/\*[\s\S]*?\*\/|\/\/.*$/gm;
+
+/** Source of every test file in test/e2e with comments removed, so a commented-out test does not count. */
+function sources(): string[] {
+  return fs
+    .readdirSync(here)
+    .filter((name) => name.endsWith(".test.ts"))
+    .map((file) => fs.readFileSync(path.join(here, file), "utf8").replace(STRING_OR_COMMENT, (m, str) => str ?? ""));
+}
+
 /** Ids that open a test title in test/e2e, read from the source so no test has to run. */
 function titledIds(): Set<string> {
   const ids = new Set<string>();
-  for (const file of fs.readdirSync(here).filter((name) => name.endsWith(".test.ts"))) {
-    for (const match of fs.readFileSync(path.join(here, file), "utf8").matchAll(/\b(?:it|test)\(\s*["'`](T\d+)\b/g)) {
+  for (const source of sources()) {
+    for (const match of source.matchAll(/\b(?:it|test)\(\s*["'`](T\d+)\b/g)) {
       ids.add(match[1]);
     }
   }
@@ -32,6 +43,12 @@ describe("parity case list", () => {
     const titled = titledIds();
     const missing = cases.filter((c) => c.status === "active" && !titled.has(c.id)).map((c) => c.id);
     expect(missing, "active cases with no test titled with their id").toEqual([]);
+  });
+
+  it("skips no test", () => {
+    // A skipped or conditional test still carries its id, so ban the modifiers outright.
+    const modifier = /\b(?:it|test|describe)(?:\.\w+)*\.(?:skip|todo|only|skipIf|runIf)\b|\b(?:xit|xtest|xdescribe)\(/;
+    expect(sources().filter((source) => modifier.test(source))).toEqual([]);
   });
 
   it("has no test for a pending or unknown case", () => {

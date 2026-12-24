@@ -20,7 +20,7 @@ describe.skipIf(!hasAoe)("aoe acp lint-stream", () => {
         { sessionId: "s1", update: { sessionUpdate: "tool_call", toolCallId: "c2", title: "Child" }, aoe: { parent_tool_call: "t1" } },
       ];
     };
-    const h = start(["acp"], { interpreters: [interpreter], tracePath: trace });
+    const h = start(["acp"], { interpreters: [interpreter], handles: ["parent_tool_call"], tracePath: trace });
     ref.proxy = h.proxy;
     h.input.write('{"jsonrpc":"2.0","id":1,"method":"initialize","params":{}}\n');
     h.input.write('{"jsonrpc":"2.0","id":2,"method":"session/new","params":{}}\n');

@@ -1,4 +1,4 @@
-// The vendored aoe-meta v3 schema, compiled once for the tests that validate emitted frames.
+// The vendored aoe-meta v4 schema, compiled once for the tests that validate emitted frames.
 
 import { readFileSync } from "node:fs";
 import { Ajv2020 } from "ajv/dist/2020.js";

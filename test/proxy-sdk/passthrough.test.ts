@@ -1,4 +1,4 @@
-import { readFileSync } from "node:fs";
+import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { start, tempDir } from "./harness";
@@ -103,9 +103,43 @@ describe("passthrough identity", () => {
     expect(hello.result.agent_info).toEqual({ name: "fixture" });
     expect(hello.result._meta).toEqual({
       vendor: { x: 1 },
-      aoe: { other: true, proxy: { plugin_id: "test-plugin", protocol_version: 1, primitive_schema_version: 3 } },
+      aoe: { other: true, proxy: { plugin_id: "test-plugin", protocol_version: 2, primitive_schema_version: 4, handles: [] } },
     });
     expect(out[1]).toBe('{"jsonrpc":"2.0","id":8,"result":{"sessionId":"s1"}}');
+  });
+
+  it("claims the configured handles in the hello", async () => {
+    const h = start(["acp"], { handles: ["background_task", "monitor"] });
+    h.input.write('{"jsonrpc":"2.0","id":1,"method":"initialize","params":{}}\n');
+    h.input.end();
+    await h.done;
+    expect(h.frames()[0]).toMatchObject({ result: { _meta: { aoe: { proxy: { handles: ["background_task", "monitor"] } } } } });
+  });
+
+  it("refuses to claim monitor without background_task", () => {
+    expect(() => start(["acp"], { handles: ["monitor"] })).toThrow(/monitor needs background_task/);
+  });
+
+  it("forwards an adapter tool_call byte for byte and never replays it", async () => {
+    const file = join(tempDir(), "out.ndjson");
+    // Odd spacing and key order: a re-serialized line would differ.
+    const call = '{ "method":"session/update", "jsonrpc":"2.0","params":{"update":{"title":"Bash","toolCallId":"t1","sessionUpdate":"tool_call"},"sessionId":"s1"}}';
+    writeFileSync(file, call + "\n");
+    const h = start(["emit", file, "0"], {
+      handles: ["background_task"],
+      interpreters: [
+        ({ value }) =>
+          value.method === "session/update"
+            ? [{ sessionId: "s1", update: { sessionUpdate: "tool_call_update", toolCallId: "t1" }, aoe: { background_task: { id: "b", state: "started", ttl_ms: 5000 } } }]
+            : [],
+      ],
+    });
+    h.input.end();
+    await h.done;
+    const out = h.lines();
+    expect(out[0]).toBe(call);
+    expect(out).toHaveLength(2);
+    expect(out.filter((l) => JSON.parse(l).params.update.sessionUpdate === "tool_call")).toEqual([call]);
   });
 
   it("does not rewrite on an id type mismatch, an error response or a non-initialize result", async () => {
@@ -116,7 +150,6 @@ describe("passthrough identity", () => {
       '{"jsonrpc":"2.0","id":"2","error":{"code":-1,"message":"no"}}',
       '{"jsonrpc":"2.0","id":3,"result":{"x":1}}',
     ];
-    const { writeFileSync } = await import("node:fs");
     writeFileSync(file, lines.join("\n") + "\n");
     const h = start(["emit", file, "0"]);
     h.input.write('{"jsonrpc":"2.0","id":"1","method":"initialize"}\n');

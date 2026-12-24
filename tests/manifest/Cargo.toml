@@ -5,6 +5,6 @@ edition = "2021"
 publish = false
 
 [dependencies]
-# v1.30.0 (API 53 host, accepts API 52).
-aoe-plugin-api = { git = "https://github.com/agent-of-empires/agent-of-empires.git", rev = "cca17c66b5f55e57a2c6161278e581b9266a2df4" }
+# Core main after #7619 and #7705 (API 74 host), until v1.31.0 is tagged.
+aoe-plugin-api = { git = "https://github.com/agent-of-empires/agent-of-empires.git", rev = "53a35e4b28ed7f1eb9b23fbda158655d3d7e2383" }
 toml = "1.1"

@@ -27,21 +27,90 @@
         "protocol_version": {
           "type": "integer",
           "format": "uint32",
-          "minimum": 1,
-          "maximum": 1
+          "minimum": 2,
+          "maximum": 2
         },
         "primitive_schema_version": {
           "type": "integer",
           "format": "uint32",
           "minimum": 3,
-          "maximum": 3
+          "maximum": 4
+        },
+        "handles": {
+          "description": "The primitives the proxy owns for this connection: core skips its own\nagent-specific parsing for each. Empty hands every one to core.\nRepeats are tolerated.",
+          "type": "array",
+          "uniqueItems": false,
+          "items": {
+            "$ref": "#/$defs/Primitive"
+          }
         }
       },
       "additionalProperties": false,
       "required": [
         "plugin_id",
         "protocol_version",
-        "primitive_schema_version"
+        "primitive_schema_version",
+        "handles"
+      ],
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "handles": {
+                "contains": {
+                  "const": "monitor"
+                }
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "handles": {
+                "contains": {
+                  "const": "background_task"
+                }
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "primitive_schema_version": {
+                "const": 3
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "handles": {
+                "items": {
+                  "not": {
+                    "enum": [
+                      "rate_limit",
+                      "turn_error"
+                    ]
+                  }
+                }
+              }
+            }
+          }
+        }
+      ]
+    },
+    "Primitive": {
+      "description": "A primitive a proxy may claim in its hello.",
+      "type": "string",
+      "enum": [
+        "parent_tool_call",
+        "memory_recall",
+        "ephemeral",
+        "wakeup",
+        "monitor",
+        "background_task",
+        "rate_limit",
+        "turn_error",
+        "workflow_run"
       ]
     },
     "Envelope": {
@@ -52,7 +121,7 @@
           "type": "integer",
           "format": "uint32",
           "minimum": 3,
-          "maximum": 3
+          "maximum": 4
         },
         "key": {
           "type": "string",
@@ -109,16 +178,7 @@
             }
           ]
         },
-        "tool_presentation": {
-          "anyOf": [
-            {
-              "$ref": "#/$defs/ToolPresentation"
-            },
-            {
-              "type": "null"
-            }
-          ]
-        },
+        "tool_presentation": true,
         "option_preview": {
           "anyOf": [
             {
@@ -169,13 +229,75 @@
               "type": "null"
             }
           ]
+        },
+        "rate_limit": {
+          "description": "Read on any update kind, live only, and also on an `ephemeral` frame.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/RateLimit"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "turn_error": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/TurnError"
+            },
+            {
+              "type": "null"
+            }
+          ]
         }
       },
       "additionalProperties": false,
       "required": [
         "v",
         "key"
-      ]
+      ],
+      "if": {
+        "properties": {
+          "v": {
+            "const": 3
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "tool_presentation": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/ToolPresentationV3"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "rate_limit": {
+            "type": "null"
+          },
+          "turn_error": {
+            "type": "null"
+          }
+        }
+      },
+      "else": {
+        "properties": {
+          "tool_presentation": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/ToolPresentation"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        }
+      }
     },
     "LeaseOp": {
       "description": "An expiring hold. `ttl_ms` is required for acquire and renew.",
@@ -260,38 +382,61 @@
       ]
     },
     "ToolPresentation": {
-      "description": "A card header hint. Validated and carried; no surface renders it yet.",
+      "description": "A tool card header. `icon` is a name; a client draws its default icon for\none it does not know.",
       "type": "object",
       "properties": {
         "icon": {
           "type": [
             "string",
             "null"
-          ]
+          ],
+          "maxLength": 32
         },
         "label": {
           "type": [
             "string",
             "null"
-          ]
+          ],
+          "maxLength": 64
         },
         "primary": {
           "type": [
             "string",
             "null"
-          ]
+          ],
+          "maxLength": 256
         },
         "chips": {
           "type": "array",
           "items": {
-            "type": "string"
-          }
+            "type": "string",
+            "maxLength": 32
+          },
+          "maxItems": 6
+        },
+        "role": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ToolRole"
+            },
+            {
+              "type": "null"
+            }
+          ]
         }
       },
       "additionalProperties": false
     },
+    "ToolRole": {
+      "description": "The card a tool call asks for where a header is not enough.",
+      "type": "string",
+      "enum": [
+        "todo_list",
+        "workflow"
+      ]
+    },
     "OptionPreview": {
-      "description": "Preview text for one option of a form elicitation. Validated and carried.",
+      "description": "Markdown previewing one option of a permission request or form elicitation,\nmatched by `option_id` (a permission option's id, an elicitation option's value).",
       "type": "object",
       "properties": {
         "option_id": {
@@ -461,6 +606,118 @@
             "string",
             "null"
           ]
+        }
+      },
+      "additionalProperties": false
+    },
+    "RateLimit": {
+      "description": "One quota window's state. `resets_at` is an RFC 3339 time; overage `allowed` means extra\nusage keeps serving turns, so the window does not park one.",
+      "type": "object",
+      "properties": {
+        "status": {
+          "$ref": "#/$defs/RateLimitStatus"
+        },
+        "resets_at": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "window": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "maxLength": 64
+        },
+        "overage": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/OverageStatus"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "status"
+      ]
+    },
+    "RateLimitStatus": {
+      "type": "string",
+      "enum": [
+        "allowed",
+        "warning",
+        "rejected"
+      ]
+    },
+    "OverageStatus": {
+      "type": "string",
+      "enum": [
+        "allowed",
+        "rejected"
+      ]
+    },
+    "TurnError": {
+      "description": "Why the current turn is about to fail, sent before the `session/prompt` error.",
+      "type": "object",
+      "properties": {
+        "kind": {
+          "$ref": "#/$defs/TurnErrorKind"
+        },
+        "message": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "kind"
+      ]
+    },
+    "TurnErrorKind": {
+      "type": "string",
+      "enum": [
+        "rate_limit",
+        "billing",
+        "auth_required",
+        "overloaded",
+        "server_error",
+        "other"
+      ]
+    },
+    "ToolPresentationV3": {
+      "description": "A tool card header. `icon` is a name; a client draws its default icon for\none it does not know.",
+      "type": "object",
+      "properties": {
+        "icon": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "label": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "primary": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "chips": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
         }
       },
       "additionalProperties": false
