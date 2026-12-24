@@ -24,7 +24,7 @@ jobs:
               tomllib.load(f)
           print("aoe-plugin.toml parses as TOML")
           PY
-      - name: Validate against the API 53 host (API 52 manifest)
+      - name: Validate against the pinned API 74 host
         run: cargo test --locked --manifest-path tests/manifest/Cargo.toml
 
   node:

@@ -2,10 +2,10 @@
 
 import { randomBytes } from "node:crypto";
 import { splitDelimiter } from "./lines.js";
-import type { AoePrimitives, Emission, LeaseOp } from "./types.js";
+import type { AoePrimitives, Emission, LeaseOp, Primitive } from "./types.js";
 
-export const PROTOCOL_VERSION = 1;
-export const PRIMITIVE_SCHEMA_VERSION = 3;
+export const PROTOCOL_VERSION = 2;
+export const PRIMITIVE_SCHEMA_VERSION = 4;
 export const LEASE_TTL_MIN_MS = 1;
 export const LEASE_TTL_MAX_MS = 3_600_000;
 
@@ -98,6 +98,41 @@ function validateLifecycle(aoe: AoePrimitives): void {
   }
 }
 
+const RATE_LIMIT_STATUSES = ["allowed", "warning", "rejected"];
+const OVERAGE_STATUSES = ["allowed", "rejected"];
+const TURN_ERROR_KINDS = ["rate_limit", "billing", "auth_required", "overloaded", "server_error", "other"];
+const MAX_WINDOW_CHARS = 64;
+
+/** Core's envelope checks for the two v4 turn signals. */
+function validateTurnSignals(aoe: AoePrimitives): void {
+  const limit = aoe.rate_limit;
+  if (limit != null) {
+    if (!RATE_LIMIT_STATUSES.includes(limit.status)) {
+      throw new Error(`rate_limit: invalid status ${JSON.stringify(limit.status)}`);
+    }
+    const at: unknown = limit.resets_at;
+    if (at != null && (typeof at !== "string" || !WAKEUP_AT.test(at))) {
+      throw new Error(`rate_limit: resets_at must be an RFC 3339 timestamp with an offset, got ${JSON.stringify(at)}`);
+    }
+    const window: unknown = limit.window;
+    if (window != null && (typeof window !== "string" || [...window].length > MAX_WINDOW_CHARS)) {
+      throw new Error(`rate_limit: window must be a string of at most ${MAX_WINDOW_CHARS} characters`);
+    }
+    if (limit.overage != null && !OVERAGE_STATUSES.includes(limit.overage)) {
+      throw new Error(`rate_limit: invalid overage ${JSON.stringify(limit.overage)}`);
+    }
+  }
+  const error = aoe.turn_error;
+  if (error != null) {
+    if (!TURN_ERROR_KINDS.includes(error.kind)) {
+      throw new Error(`turn_error: invalid kind ${JSON.stringify(error.kind)}`);
+    }
+    if (error.message != null && typeof error.message !== "string") {
+      throw new Error("turn_error: message must be a string");
+    }
+  }
+}
+
 export function validateEmission(emission: Emission): void {
   if (typeof emission.sessionId !== "string" || emission.sessionId === "") {
     throw new Error("emission.sessionId must be a non-empty string");
@@ -118,6 +153,7 @@ export function validateEmission(emission: Emission): void {
     validateLease(emission.aoe.lease);
   }
   validateLifecycle(emission.aoe);
+  validateTurnSignals(emission.aoe);
 }
 
 /** Builds one framed `session/update` line for an emission. */
@@ -227,11 +263,11 @@ export function idKey(id: unknown): string | null {
 }
 
 /**
- * Merges the proxy hello into an initialize result line, keeping the line's
+ * Merges the proxy hello, with the claimed `handles`, into an initialize result line, keeping the line's
  * delimiter and every other key. Returns the line untouched when it is not an
  * object with an object result.
  */
-export function injectHello(line: Buffer, pluginId: string): Buffer {
+export function injectHello(line: Buffer, pluginId: string, handles: readonly Primitive[] = []): Buffer {
   const { body, delimiter } = splitDelimiter(line);
   let value: unknown;
   try {
@@ -245,6 +281,11 @@ export function injectHello(line: Buffer, pluginId: string): Buffer {
   const result = value.result;
   const meta = isObject(result._meta) ? result._meta : (result._meta = {});
   const aoe = isObject(meta.aoe) ? meta.aoe : (meta.aoe = {});
-  aoe.proxy = { plugin_id: pluginId, protocol_version: PROTOCOL_VERSION, primitive_schema_version: PRIMITIVE_SCHEMA_VERSION };
+  aoe.proxy = {
+    plugin_id: pluginId,
+    protocol_version: PROTOCOL_VERSION,
+    primitive_schema_version: PRIMITIVE_SCHEMA_VERSION,
+    handles: [...handles],
+  };
   return Buffer.concat([Buffer.from(JSON.stringify(value)), delimiter]);
 }

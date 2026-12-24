@@ -55,6 +55,41 @@ export interface Monitor {
   description?: string | null;
 }
 
+export type RateLimitStatus = "allowed" | "warning" | "rejected";
+export type OverageStatus = "allowed" | "rejected";
+
+/**
+ * One quota window's state. A `rejected` window with a future `resets_at` (RFC 3339) and no
+ * `overage: "allowed"` parks the turn until the latest reset; any other report drops the window.
+ * Windows are kept apart by `window` (at most 64 characters).
+ */
+export interface RateLimit {
+  status: RateLimitStatus;
+  resets_at?: string | null;
+  window?: string | null;
+  overage?: OverageStatus | null;
+}
+
+export type TurnErrorKind = "rate_limit" | "billing" | "auth_required" | "overloaded" | "server_error" | "other";
+
+/** Why the current turn is about to fail: send it before the `session/prompt` error response it explains. */
+export interface TurnError {
+  kind: TurnErrorKind;
+  message?: string | null;
+}
+
+/** A primitive a proxy claims in its hello's `handles`: core then skips its own parsing of that data. */
+export type Primitive =
+  | "parent_tool_call"
+  | "memory_recall"
+  | "ephemeral"
+  | "wakeup"
+  | "monitor"
+  | "background_task"
+  | "workflow_run"
+  | "rate_limit"
+  | "turn_error";
+
 /** The `_meta.aoe` primitives an interpreter may set. The SDK adds v, key and after_adapter_sequence. */
 export interface AoePrimitives {
   parent_tool_call?: string;
@@ -69,6 +104,9 @@ export interface AoePrimitives {
   workflow_run?: WorkflowRun;
   wakeup?: Wakeup;
   monitor?: Monitor;
+  /** Schema v4. Read on any update kind, also on an `ephemeral: true` frame. */
+  rate_limit?: RateLimit;
+  turn_error?: TurnError;
 }
 
 /** A frame the proxy emits itself, as a `session/update`. */
@@ -88,11 +126,30 @@ export interface Frame {
 /** Sync and pure: emissions are queued after the source frame, in registration order. */
 export type Interpreter = (frame: Frame) => Emission[];
 
+/** An adapter's JSON-RPC error response to a client `session/prompt`. */
+export interface PromptFailure {
+  /** The `sessionId` of the prompt request. */
+  sessionId: string;
+  /** The response's `error` object. */
+  error: Record<string, unknown>;
+}
+
+/** Sync and pure: emissions are queued before the error response, so core reads them first. */
+export type PromptErrorInterpreter = (failure: PromptFailure) => Emission[];
+
 export interface ProxyOptions {
   pluginId: string;
   command: string;
   args?: string[];
   interpreters?: Interpreter[];
+  /** Run on each `session/prompt` error response, before it is forwarded. */
+  promptErrorInterpreters?: PromptErrorInterpreter[];
+  /**
+   * The primitives this proxy emits, sent as the hello's `handles`. Default: none, a pass-through proxy.
+   * Claim exactly what the interpreters emit: core drops the connection on an unclaimed one and loses
+   * the data of a claimed one that is never sent. `monitor` needs `background_task`.
+   */
+  handles?: Primitive[];
   env?: NodeJS.ProcessEnv;
   cwd?: string;
   /** Open parent fds (3 and up) handed to the adapter at the same number. Each must be open in this process. */

@@ -30,8 +30,11 @@ plugin proxy the host puts between its ACP runner and the Claude adapter. It is
 built on the SDK in `src/proxy-sdk/` and registers no interpreters unless
 `AOE_CLAUDE_INTERPRETERS=1` (below): it
 relays the adapter's stream byte for byte and adds the `_meta.aoe.proxy` hello to
-the initialize result (plugin id `agent-of-empires.claude`, protocol 1, primitive
-schema 3).
+the initialize result (plugin id `agent-of-empires.claude`, protocol 2, primitive
+schema 4). The hello's `handles` is empty unless `AOE_CLAUDE_INTERPRETERS=1`; then it
+lists exactly the primitives the interpreters emit (`HANDLES` in `src/interpreters.ts`),
+and core skips its own Claude parsing for each one. The proxy never replays an
+adapter `tool_call`: it forwards it untouched and anchors its own frames after it.
 
 Async `Agent` and subagent frames are not interpreted by the plugin: the proxy
 relays them untouched and adds no `_meta.aoe` to them. Core tracks child sessions
@@ -54,9 +57,23 @@ drops its own tailer.
   `Bash` and `Workflow` tasks, `TaskStop`, `ScheduleWakeup` and `Monitor` become
   `_meta.aoe` lifecycle primitives, and task ends and workflow progress are read from
   Claude's transcript under `CLAUDE_CONFIG_DIR` (else `~/.claude`), or inside the
-  container for a sandbox launch. It is off because core still parses Claude's own
+  container for a sandbox launch. A `usage_update` that carries `_claude/rateLimit`
+  becomes `rate_limit`, and a `session/prompt` error with a known `errorKind`, or a
+  missing login, becomes a `turn_error` sent just before that error. Both ride on
+  `ephemeral` frames. It is off because core still parses Claude's own
   `_meta` on a proxied stream and would emit each of these twice. The flag goes away
   once core gates both that parsing and `spawn_task_tailer` on `is_proxied()`.
+  The same flag turns on the tool-call interpreter (`src/interpreters/claude-tool-calls.ts`),
+  which emits one `tool_call` per source frame, a copy of every field core maps from the adapter's update plus
+  `_meta.aoe`: `parent_tool_call` from `claudeCode.parentToolUseId`, `memory_recall` from the
+  `memory_recall` tool, `plan_proposal` from the `ExitPlanMode` plan, and `tool_presentation`
+  (label only: the plugin sets no `role`) for `Skill`, `claude-skill` and `Workflow`. A Write's
+  `toolResponse` (create or update) becomes a standard `diff` content block on a
+  `tool_call_update`, each side capped at 16 KiB as in core, unless the frame has a diff
+  already. Frames of a session that is loading emit nothing. Still in core: the heartbeat
+  filter (plugin-claude#67), the AskUserQuestion preview and split and the ExitPlanMode
+  approval plan (agent-of-empires#7837), and the compaction text (the adapter already sends
+  a typed `compaction_update`, so no frame is needed).
 - Fds: fd 9 is passed to the adapter at the same number only when the adapter
   argv has `--env-file /dev/fd/9` or `--env-file=/dev/fd/9` (the sandbox
   contract). A bare `/dev/fd/9` passes nothing, and no other extra fd is passed.
@@ -85,6 +102,14 @@ drops its own tailer.
   until a real session runs; the bundled disk import of Claude conversations is
   not offered; and `aoe session import --structured` refuses it.
 
+## Profile
+
+`[agent_integrations.profile]` declares the client profile the dashboard draws Claude
+sessions with, including the sign-in steps (`claude auth login` or `ANTHROPIC_API_KEY`),
+the native-binary startup error hints and `use_agent_wording = false`. A declared profile
+replaces core's bundled Claude profile as a whole, so every presentation field of core's
+`CLAUDE` profile (`src/acp/agent_profiles.rs`) is copied into it. Keep them in sync.
+
 ## Terminal tool claim
 
 The manifest claims the bundled `claude` terminal tool and declares its launch, reply
@@ -92,7 +117,7 @@ fallback, hooks and trust data.
 
 - Interim cost of claiming the terminal tool: new claude sessions get no
   `--resume`/`--session-id` and no conversation id capture (the plugin cannot declare
-  them at API 52; tracked in #3 and core #5313/#5314), and no sandbox mounts (tracked
+  them yet; tracked in #3 and core #5313/#5314), and no sandbox mounts (tracked
   in #4). While the plugin claims the tool, every sandboxed claude launch gets a staged
   config directory at `/root/.claude` that holds only the AoE hooks and the trust record;
   the host `~/.claude` files (credentials, settings, transcripts) are not copied. Existing
@@ -114,7 +139,7 @@ src/
   launch-config.ts     reads the AOE_PROXY_LAUNCH_CONFIG file
   interpreters.ts      buildInterpreters: registers the Claude interpreters (behind AOE_CLAUDE_INTERPRETERS)
   proxy-sdk/           the ACP proxy SDK
-  interpreters/        Claude lifecycle interpreter, tracker, transcript and journal tailers
+  interpreters/        Claude lifecycle and tool-call interpreters, tracker, transcript and journal tailers
 scripts/
   write-aoe-wrapper.mjs generates the plugin-relative launchers
   bench-proxy.mjs      added latency and peak RSS of claude-proxy (CI parity job)

@@ -9,11 +9,12 @@ id = "agent-of-empires.claude"
 name = "Claude Code"
 version = "0.3.0"
 # Manifest schema / host API version. The host rejects a manifest whose
-# api_version it does not support.
-api_version = 52
+# api_version it does not support. 74 is the first with the profile's
+# use_agent_wording, sign_in and startup_error_hints (core #7705).
+api_version = 74
 # Host-app compatibility range (a different axis from api_version). The host
 # refuses install/update outside this range. Requires api_version >= 4.
-aoe_version = ">=1.30.0, <2.0.0"
+aoe_version = ">=1.31.0, <2.0.0"
 description = "Claude Code integration plugin for Agent of Empires"
 
 # Capability grants are prompted at install and pinned to the manifest hash.
@@ -57,7 +58,7 @@ platforms = ["linux", "macos"]
 # claude-agent-acp, so none are declared here. The proxy command is plugin-relative,
 # written by scripts/write-aoe-wrapper.mjs.
 # Interim cost: while this plugin claims the terminal tool, new claude sessions get no
-# --resume/--session-id and no conversation id capture (not declarable at API 52; tracked
+# --resume/--session-id and no conversation id capture (not declared yet; tracked
 # in #3 and core #5313/#5314), and no sandbox mounts (tracked in #4). Every sandboxed claude
 # launch gets a staged config directory at /root/.claude holding only the AoE hooks and the
 # trust record (the host ~/.claude files are not copied), and existing sandboxed sessions with
@@ -146,6 +147,56 @@ status = "idle"
 event = "ElicitationResult"
 status = "running"
 
+# The client profile the dashboard draws Claude sessions with. A declared profile replaces
+# core's bundled Claude profile as a whole (fields left out take core's generic defaults, not
+# Claude's), so every presentation field of core's CLAUDE profile (src/acp/agent_profiles.rs)
+# is copied here. The sign-in steps and the native-binary startup hints are copied verbatim.
+# Execution fields and tool_presentations are left out: empty keeps core's values.
+[agent_integrations.profile]
+parent_meta_namespaces = ["claudeCode"]
+supports_exit_plan_mode = true
+supports_wakeup_tools = true
+emits_heartbeat_keepalives = true
+supports_subagents = true
+todos = true
+skills = true
+mcp_title_separator = ": "
+memory_path_regex = '/\.claude/projects/[^/]+/memory/.*\.md$'
+mobile_monitor_only = true
+use_agent_wording = false
+
+[agent_integrations.profile.special_titles]
+skill_names = ["skill", "claude-skill"]
+workflow_names = ["Workflow"]
+
+# Claude Code 2.1.335 to 2.1.337's wording.
+[agent_integrations.profile.free_text_options]
+selected = "❯"
+labels = [
+  "Type something",
+  "No, and tell Claude what to do differently",
+  "Deny, and tell Claude what to do differently",
+  "Tell Claude what to change",
+  "No, keep planning",
+  "tell Claude what to change",
+]
+
+[agent_integrations.profile.sign_in]
+command = "claude auth login"
+api_key_env = "ANTHROPIC_API_KEY"
+
+[[agent_integrations.profile.startup_error_hints]]
+match = "native binary failed to launch"
+title = "Claude Code's native binary couldn't launch"
+body = "The adapter is installed but its bundled Claude Code native sub-binary couldn't launch: the binary exists on disk and the kernel rejected the execve, so reinstalling the adapter won't help. Likely causes: an architecture mismatch (an arm64 binary in an amd64 sandbox container, or the reverse), a container image missing the dynamic loader or with a glibc too old for the binary, or host node_modules bind-mounted into a container of a different arch. Open the agent log below for the verbatim adapter error."
+docs_url = "https://agent-of-empires.com/docs/structured-view/troubleshooting/#native-binary-launch-failure"
+
+[[agent_integrations.profile.startup_error_hints]]
+match = "exists but failed to launch"
+title = "Claude Code's native binary couldn't launch"
+body = "The adapter is installed but its bundled Claude Code native sub-binary couldn't launch: the binary exists on disk and the kernel rejected the execve, so reinstalling the adapter won't help. Likely causes: an architecture mismatch (an arm64 binary in an amd64 sandbox container, or the reverse), a container image missing the dynamic loader or with a glibc too old for the binary, or host node_modules bind-mounted into a container of a different arch. Open the agent log below for the verbatim adapter error."
+docs_url = "https://agent-of-empires.com/docs/structured-view/troubleshooting/#native-binary-launch-failure"
+
 [agent_integrations.acp]
 id = "claude"
 aliases = ["claude-code"]
@@ -154,5 +205,5 @@ failure_policy = "neutral_boot"
 
 [agent_integrations.acp.proxy]
 command = ".aoe-build/node/bin/claude-proxy"
-protocol_version = 1
-primitive_schema_version = 3
+protocol_version = 2
+primitive_schema_version = 4

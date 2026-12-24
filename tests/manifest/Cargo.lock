@@ -14,7 +14,7 @@ dependencies = [
 [[package]]
 name = "aoe-plugin-api"
 version = "1.30.0"
-source = "git+https://github.com/agent-of-empires/agent-of-empires.git?rev=cca17c66b5f55e57a2c6161278e581b9266a2df4#cca17c66b5f55e57a2c6161278e581b9266a2df4"
+source = "git+https://github.com/agent-of-empires/agent-of-empires.git?rev=53a35e4b28ed7f1eb9b23fbda158655d3d7e2383#53a35e4b28ed7f1eb9b23fbda158655d3d7e2383"
 dependencies = [
  "regex",
  "semver",

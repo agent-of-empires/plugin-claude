@@ -5,6 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
+import { HANDLES } from "../src/interpreters";
 
 // The test timeout must exceed run()'s 15000 ms deadline, or vitest fails a stalled test
 // before the deadline can kill the child process group.
@@ -148,14 +149,22 @@ const initialize = { jsonrpc: "2.0", id: 1, method: "initialize", params: { prot
 describe("claude-proxy", () => {
   it("adds the plugin hello to the initialize result", async () => {
     const out = await run(process.execPath, [PROXY, process.execPath, ACP_ADAPTER, "acp"], {
+      env: { ...process.env, AOE_CLAUDE_INTERPRETERS: undefined },
       input: [JSON.stringify(initialize)],
     });
     const first = JSON.parse(lines(out.stdout)[0]);
     expect(first.result._meta.aoe.proxy).toEqual({
       plugin_id: "agent-of-empires.claude",
-      protocol_version: 1,
-      primitive_schema_version: 3,
+      protocol_version: 2,
+      primitive_schema_version: 4,
+      handles: [],
     });
+  });
+
+  it("claims the interpreters' primitives only while they run", async () => {
+    const env = { ...process.env, AOE_CLAUDE_INTERPRETERS: "1", CLAUDE_CONFIG_DIR: mkdtempSync(join(dir, "store-")) };
+    const out = await run(process.execPath, [PROXY, process.execPath, ACP_ADAPTER, "acp"], { env, input: [JSON.stringify(initialize)] });
+    expect(JSON.parse(lines(out.stdout)[0]).result._meta.aoe.proxy.handles).toEqual([...HANDLES]);
   });
 
   it("relays a real ACP agent with identical lines, apart from the hello", async () => {
