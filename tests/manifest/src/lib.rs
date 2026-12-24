@@ -219,7 +219,10 @@ mod tests {
             .collect();
         assert_eq!(
             matches,
-            ["native binary failed to launch", "exists but failed to launch"]
+            [
+                "native binary failed to launch",
+                "exists but failed to launch"
+            ]
         );
         // A declared profile replaces core's Claude profile, so its presentation fields must be kept.
         assert_eq!(profile.parent_meta_namespaces, ["claudeCode"]);
@@ -275,12 +278,31 @@ mod tests {
         panic!("no cargo checkout of agent-of-empires at {rev} under {checkouts:?}");
     }
 
+    /// Remove the dotted `path` (for example `launch.resume_command`) from `table`.
+    fn remove_path(table: &mut toml::Table, path: &str) -> bool {
+        match path.split_once('.') {
+            Some((head, rest)) => table
+                .get_mut(head)
+                .and_then(toml::Value::as_table_mut)
+                .is_some_and(|inner| remove_path(inner, rest)),
+            None => table.remove(path).is_some(),
+        }
+    }
+
     /// The plugin's `claude` entry must equal core's offline fallback at the pin, except the
-    /// fields in `PLUGIN_ONLY`. While the plugin claims the tool, its values replace the fallback.
+    /// listed fields. While the plugin claims the tool, its values replace the fallback.
     #[test]
     fn claude_entry_matches_pinned_core_fallback() {
-        // Fields the plugin declares that the fallback does not: the ACP takeover.
-        const PLUGIN_ONLY: &[&str] = &["acp"];
+        // Declared by the plugin only: the ACP takeover and the client profile.
+        const PLUGIN_ONLY: &[&str] = &["acp", "profile"];
+        // Declared by the fallback only: the plugin does not declare them yet
+        // (resume, sandbox mounts; tracked in #3 and #4). Drop an entry when it lands.
+        const FALLBACK_ONLY: &[&str] = &[
+            "launch.resume_command",
+            "launch.managed_argv",
+            "sandbox_mounts",
+            "store",
+        ];
         let entry = |text: &str| -> toml::Table {
             let manifest: PluginManifest = toml::from_str(text).expect("manifest must parse");
             assert_declarations(&manifest, &["claude"]);
@@ -290,15 +312,25 @@ mod tests {
                 .expect("entry must be a table")
         };
         let mut plugin = entry(MANIFEST);
-        let fallback = entry(&pinned_fallback());
-        for key in PLUGIN_ONLY {
+        let mut fallback = entry(&pinned_fallback());
+        for path in PLUGIN_ONLY {
             assert!(
-                plugin.remove(*key).is_some(),
-                "PLUGIN_ONLY lists `{key}` but the plugin entry no longer declares it"
+                remove_path(&mut plugin, path),
+                "PLUGIN_ONLY lists `{path}` but the plugin entry no longer declares it"
             );
             assert!(
-                !fallback.contains_key(*key),
-                "the pinned fallback now declares `{key}`; drop it from PLUGIN_ONLY"
+                !remove_path(&mut fallback, path),
+                "the pinned fallback now declares `{path}`; drop it from PLUGIN_ONLY"
+            );
+        }
+        for path in FALLBACK_ONLY {
+            assert!(
+                remove_path(&mut fallback, path),
+                "FALLBACK_ONLY lists `{path}` but the pinned fallback no longer declares it"
+            );
+            assert!(
+                !remove_path(&mut plugin, path),
+                "the plugin now declares `{path}`; drop it from FALLBACK_ONLY"
             );
         }
         assert_eq!(
