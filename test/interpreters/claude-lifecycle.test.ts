@@ -185,46 +185,38 @@ describe("claude lifecycle interpreter", () => {
       expect(lease("h", 5)).toEqual(held(3_600_000));
     });
 
-    it("releases the lease when the loop stops, and only if one is held", () => {
+    it("releases the lease when a stop call succeeds, not before", () => {
       const stop = (id: string) => interpret(call(id, "ScheduleWakeup", { stop: true }));
-      expect(stop("s0")).toEqual([]);
-      only(call("a", "ScheduleWakeup", { delaySeconds: 600 }));
-      expect(interpret(frame({ sessionUpdate: "tool_call_update", toolCallId: "s1", title: "ScheduleWakeup", status: "failed", rawInput: { stop: true } }))).toEqual([]);
-      only(call("b", "ScheduleWakeup", { delaySeconds: 60 }));
-      const [released, ...rest] = stop("s1");
-      expect(rest).toEqual([]);
-      expect(expectValid(released).lease).toEqual({ id: `wakeup:${SESSION}`, kind: "task", op: "release" });
-      expect(stop("s2")).toEqual([]);
-      expect(only(call("c", "ScheduleWakeup", { delaySeconds: 60 })).aoe.lease?.ttl_ms).toBe(60_000);
-    });
-
-    it("takes the lease again when a stop call fails later", () => {
-      const window = new LoadWindow();
-      interpret = createClaudeLifecycle(tracker, () => NOW, window);
       const update = (id: string, status: string) => interpret(frame({ sessionUpdate: "tool_call_update", toolCallId: id, status })).map((e) => expectValid(e).lease);
-      const stop = (id: string) => interpret(call(id, "ScheduleWakeup", { stop: true })).map((e) => expectValid(e).lease);
       const release = { id: `wakeup:${SESSION}`, kind: "task", op: "release" };
       const held = (ttl_ms: number) => ({ id: `wakeup:${SESSION}`, kind: "task", op: "acquire", ttl_ms });
 
-      only(call("a", "ScheduleWakeup", { delaySeconds: 600 }));
-      only(call("b", "ScheduleWakeup", { delaySeconds: 900 }));
-      expect(stop("s1")).toEqual([release]);
-      // A second stop finds nothing to cancel, so its failure restores nothing.
-      expect(stop("s2")).toEqual([]);
-      expect(update("s2", "failed")).toEqual([]);
-      only(call("c", "ScheduleWakeup", { delaySeconds: 60 }));
-      // A wake that failed itself does not come back.
-      expect(update("b", "failed")).toEqual([]);
-      expect(update("s1", "failed")).toEqual([held(600_000)]);
-      expect(update("s1", "failed")).toEqual([]);
+      // Nothing to cancel.
+      expect(stop("s0")).toEqual([]);
+      expect(update("s0", "completed")).toEqual([]);
 
-      // A stop that worked keeps the lease released, and so does a prompt that opened since.
-      expect(stop("s3")).toEqual([release]);
-      expect(update("s3", "completed")).toEqual([]);
-      only(call("d", "ScheduleWakeup", { delaySeconds: 60 }));
-      expect(stop("s4")).toEqual([release]);
-      window.onClientLine(JSON.stringify({ jsonrpc: "2.0", id: 1, method: "session/prompt", params: { sessionId: SESSION, prompt: [] } }));
-      expect(update("s4", "failed")).toEqual([]);
+      only(call("a", "ScheduleWakeup", { delaySeconds: 600 }));
+      expect(stop("s1")).toEqual([]);
+      expect(update("s1", "failed")).toEqual([]);
+      expect(update("s1", "completed")).toEqual([]);
+
+      expect(stop("s2")).toEqual([]);
+      // A wake set after the stop was asked stays, also when the stop's args come again.
+      expect(only(call("b", "ScheduleWakeup", { delaySeconds: 60 })).aoe.lease?.ttl_ms).toBe(600_000);
+      expect(stop("s2")).toEqual([]);
+      expect(update("s2", "completed")).toEqual([held(60_000)]);
+      expect(update("s2", "completed")).toEqual([]);
+
+      expect(stop("s3")).toEqual([]);
+      expect(update("s3", "completed")).toEqual([release]);
+    });
+
+    it("keeps every live wake in the lease, however many follow", () => {
+      only(call("long", "ScheduleWakeup", { delaySeconds: 3600 }));
+      for (let i = 0; i < 600; i++) {
+        interpret(call(`t${i}`, "ScheduleWakeup", { delaySeconds: 1 }));
+      }
+      expect(only(call("last", "ScheduleWakeup", { delaySeconds: 1 })).aoe.lease?.ttl_ms).toBe(3_600_000);
     });
 
     it("releases the lease as soon as a prompt opens or ends", () => {
@@ -249,7 +241,8 @@ describe("claude lifecycle interpreter", () => {
       // Set in a prompt: held until that prompt ends, with core's 30 minutes after the wake time.
       prompt(1);
       wake("a0", 3_600_000, 3000);
-      expect(interpret(call("s", "ScheduleWakeup", { stop: true }))).toHaveLength(1);
+      expect(interpret(call("s", "ScheduleWakeup", { stop: true }))).toEqual([]);
+      expect(interpret(frame({ sessionUpdate: "tool_call_update", toolCallId: "s", status: "completed" }))).toHaveLength(1);
       wake("a", 2_400_000);
       answer(99);
       expect(released()).toEqual([]);

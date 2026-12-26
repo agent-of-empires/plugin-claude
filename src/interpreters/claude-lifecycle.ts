@@ -65,8 +65,8 @@ export function createClaudeLifecycle(tracker: Tracker, now: () => number = Date
   const armed = new Map<string, true>();
   /** Each session's pending wake times by tool call. Core arms no watchdog for a claimed wakeup, so a lease covers them. */
   const wakes = new Map<string, Map<string, number>>();
-  /** The wakes each stop call cancelled, in case that call fails later. */
-  const stopped = new Map<string, { sessionId: string; pending: Map<string, number> }>();
+  /** The wakes each unfinished stop call is to cancel. */
+  const stopping = new Map<string, string[]>();
 
   /** The session's lease until its latest pending wake (plus the grace), which expires on its own, or its release when none is left. */
   const cover = (sessionId: string, pending: Map<string, number>): LeaseOp => {
@@ -98,11 +98,6 @@ export function createClaudeLifecycle(tracker: Tracker, now: () => number = Date
   // does not wait for an agent frame, since a hung prompt sends none.
   if (loadWindow) {
     loadWindow.onPromptChange = (sessionId) => {
-      for (const [id, stop] of stopped) {
-        if (stop.sessionId === sessionId) {
-          stopped.delete(id);
-        }
-      }
       if (wakes.has(sessionId)) {
         tracker.send(leaseFrame(sessionId, new Map()));
       }
@@ -135,17 +130,7 @@ export function createClaudeLifecycle(tracker: Tracker, now: () => number = Date
       remember(titles, toolCallId, title);
     }
     if (update.status === "failed") {
-      for (const stop of stopped.values()) {
-        stop.pending.delete(toolCallId);
-      }
-      const stop = stopped.get(toolCallId);
-      if (stop) {
-        // The wakes it was to cancel are still pending.
-        stopped.delete(toolCallId);
-        const restored = new Map([...stop.pending, ...(wakes.get(sessionId) ?? [])]);
-        remember(wakes, sessionId, restored);
-        return [leaseFrame(sessionId, restored)];
-      }
+      stopping.delete(toolCallId);
       const pending = wakes.get(sessionId);
       if (pending?.delete(toolCallId)) {
         return [leaseFrame(sessionId, pending)];
@@ -156,14 +141,10 @@ export function createClaudeLifecycle(tracker: Tracker, now: () => number = Date
       // A wake tool's args can arrive on the tool call or on a later, untitled update.
       const tool = title ?? titles.get(toolCallId);
       const mark = `${tool}:${toolCallId}`;
-      if (tool === "ScheduleWakeup" && raw.stop === true && update.status !== "failed") {
-        // Ends the loop: Claude cancels its pending wakes.
-        const pending = wakes.get(sessionId);
-        if (!pending) {
-          return [];
-        }
-        remember(stopped, toolCallId, { sessionId, pending });
-        return [leaseFrame(sessionId, new Map())];
+      if (tool === "ScheduleWakeup" && raw.stop === true && !armed.has(mark) && update.status !== "failed") {
+        // Ends the loop: Claude cancels the wakes pending now, once the call succeeds.
+        remember(armed, mark, true);
+        remember(stopping, toolCallId, [...(wakes.get(sessionId)?.keys() ?? [])]);
       }
       if (tool === "ScheduleWakeup" && !armed.has(mark) && update.status !== "failed") {
         const secs = delaySeconds(raw);
@@ -171,7 +152,13 @@ export function createClaudeLifecycle(tracker: Tracker, now: () => number = Date
           const at = now() + secs * 1000;
           const pending = wakes.get(sessionId) ?? new Map<string, number>();
           remember(armed, mark, true);
-          remember(pending, toolCallId, at);
+          // Only wakes past their grace go: any other may still be the latest.
+          for (const [id, due] of pending) {
+            if (due + PROMPT_GRACE_MS < now()) {
+              pending.delete(id);
+            }
+          }
+          pending.set(toolCallId, at);
           remember(wakes, sessionId, pending);
           return out({
             wakeup: { at: new Date(at).toISOString(), reason: typeof raw.reason === "string" ? raw.reason : null },
@@ -186,6 +173,17 @@ export function createClaudeLifecycle(tracker: Tracker, now: () => number = Date
           return out({ monitor: { description } });
         }
       }
+    }
+
+    const cancelled = update.status === "completed" ? stopping.get(toolCallId) : undefined;
+    if (cancelled) {
+      stopping.delete(toolCallId);
+      const pending = wakes.get(sessionId);
+      if (!pending) {
+        return [];
+      }
+      cancelled.forEach((id) => pending.delete(id));
+      return [leaseFrame(sessionId, pending)];
     }
 
     if (kind !== "tool_call_update" || !metadataOnly(update)) {
