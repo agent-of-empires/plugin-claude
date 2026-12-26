@@ -10,8 +10,13 @@
 // `errorKind` is read from the error's `data`, else from the JSON object a flattened message
 // ends with. Any other error sends nothing and stays a plain error. Core reads the primitive
 // only before the error response, so it rides on an ephemeral frame queued ahead of it.
+//
+// The primitive has no reset time, and core no longer reads one from the text. So a `rate_limit`
+// error whose prose names its reset also carries that window, unless Claude reported one already.
 
 import { isObject } from "../proxy-sdk/envelope.js";
+import { limitFromText } from "./limit-text.js";
+import { TurnLimits } from "./rate-limit.js";
 import type { Emission, PromptErrorInterpreter, PromptFailure, TurnError, TurnErrorKind } from "../proxy-sdk/index.js";
 
 /** ACP's `AUTH_REQUIRED` error code. */
@@ -63,12 +68,19 @@ export function turnErrorOf(error: Record<string, unknown>): TurnError | null {
   return split && kind ? { kind, message: split.prose } : null;
 }
 
-export function createTurnError(): PromptErrorInterpreter {
+export function createTurnError(limits: TurnLimits = new TurnLimits()): PromptErrorInterpreter {
   return ({ sessionId, error }: PromptFailure): Emission[] => {
     const turnError = turnErrorOf(error);
     if (!turnError) {
       return [];
     }
-    return [{ sessionId, update: { sessionUpdate: "agent_message_chunk", content: { type: "text", text: "" } }, aoe: { ephemeral: true, turn_error: turnError } }];
+    const window = turnError.kind === "rate_limit" && !limits.reported(sessionId) ? limitFromText(turnError.message ?? "", limits.now()) : null;
+    return [
+      {
+        sessionId,
+        update: { sessionUpdate: "agent_message_chunk", content: { type: "text", text: "" } },
+        aoe: { ephemeral: true, ...(window && { rate_limit: window }), turn_error: turnError },
+      },
+    ];
   };
 }

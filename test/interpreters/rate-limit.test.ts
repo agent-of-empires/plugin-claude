@@ -2,7 +2,7 @@
 // `a_handled_rate_limit_skips_the_claude_meta_and_parks_once`.
 import { describe, expect, it } from "vitest";
 import { LoadWindow } from "../../src/interpreters/load-window";
-import { createRateLimit, rateLimitOf } from "../../src/interpreters/rate-limit";
+import { createRateLimit, rateLimitOf, TurnLimits } from "../../src/interpreters/rate-limit";
 import type { Frame } from "../../src/proxy-sdk/index";
 import { expectValid } from "./fakes";
 
@@ -62,6 +62,94 @@ describe("rate_limit interpreter", () => {
     expect(interpret(usage(info, ""))).toEqual([]);
     const loading = new LoadWindow();
     loading.onClientLine(JSON.stringify({ jsonrpc: "2.0", id: 9, method: "session/load", params: { sessionId: "s1" } }));
-    expect(createRateLimit(loading)(usage(info))).toEqual([]);
+    expect(createRateLimit(new TurnLimits(loading))(usage(info))).toEqual([]);
+  });
+});
+
+// Core: rate_limit.rs `agent_turn_text_parks_only_a_lone_limit_sentence`.
+describe("a limit that comes only as text", () => {
+  const NOW = Date.parse("2026-11-16T10:00:00Z");
+  const NOTICE = "You've hit your 5-hour limit · resets 1pm (UTC)";
+  const REJECTED = { status: "rejected", resets_at: "2026-11-16T13:00:00.000Z", window: "five_hour", overage: null };
+  const TAKEN_BACK = { status: "allowed", resets_at: null, window: "five_hour", overage: null };
+
+  const update = (body: Record<string, unknown>, sessionId = "s1"): Frame => {
+    const value = { jsonrpc: "2.0", method: "session/update", params: { sessionId, update: body } };
+    return { value, raw: Buffer.from(JSON.stringify(value)) };
+  };
+  const text = (chunk: string, sessionId?: string) => update({ sessionUpdate: "agent_message_chunk", content: { type: "text", text: chunk } }, sessionId);
+  const tool = update({ sessionUpdate: "tool_call", toolCallId: "t", title: "Bash" });
+  const user = update({ sessionUpdate: "user_message_chunk", content: { type: "text", text: "hi" } });
+  const done = update({ sessionUpdate: "usage_update", used: 1, size: 2, cost: { amount: 1, currency: "USD" } });
+  const report = (status: string, rateLimitType: string, resetsAt = SECS) => usage({ "_claude/rateLimit": { status, rateLimitType, resetsAt } });
+
+  const setup = () => {
+    const window = new LoadWindow();
+    const interpret = createRateLimit(new TurnLimits(window, () => NOW));
+    const sent = (...frames: Frame[]) => frames.flatMap((f) => interpret(f)).map((e) => {
+        expectValid(e);
+        return e.aoe.rate_limit;
+      });
+    const prompt = (id: number) => window.onClientLine(JSON.stringify({ jsonrpc: "2.0", id, method: "session/prompt", params: { sessionId: "s1", prompt: [] } }));
+    const answer = (id: number) => window.onAgentFrame({ jsonrpc: "2.0", id, result: { stopReason: "end_turn" } });
+    return { interpret, sent, prompt, answer };
+  };
+
+  it("sends the window on an ephemeral frame, also when the sentence comes in chunks", () => {
+    const { interpret } = setup();
+    expect(interpret(text("\n You've hit your 5-hour limit"))).toEqual([]);
+    const out = interpret(text(" · resets 1pm (UTC)"));
+    expect(out).toHaveLength(1);
+    expect(out[0].update).toEqual({ sessionUpdate: "agent_message_chunk", content: { type: "text", text: "" } });
+    expect(expectValid(out[0])).toMatchObject({ ephemeral: true, rate_limit: REJECTED });
+  });
+
+  it("keeps the window through the end of the turn and a restated message", () => {
+    const { sent } = setup();
+    expect(sent(text(NOTICE), text(NOTICE), text(" · out of usage credits"), done)).toEqual([REJECTED, REJECTED, REJECTED]);
+  });
+
+  it("takes the window back when the turn goes on", () => {
+    for (const next of [text("\n\nThen the build passed."), tool, user]) {
+      const { sent } = setup();
+      expect(sent(text(NOTICE), next, text(NOTICE))).toEqual([REJECTED, TAKEN_BACK]);
+    }
+  });
+
+  it("sends nothing after other output, and starts over at the next turn", () => {
+    for (const before of [text("Build passed. "), text("x".repeat(801)), tool, user]) {
+      const { sent } = setup();
+      expect(sent(before, text(NOTICE), done, text(NOTICE))).toEqual([REJECTED]);
+    }
+  });
+
+  it("sends nothing without a reset it can read", () => {
+    const { sent } = setup();
+    expect(sent(text("You've hit your limit"), done, text("You've hit your limit · resets 3pm"))).toEqual([]);
+  });
+
+  it("reads no text of a prompted turn, and reads it again once that ended", () => {
+    const { sent, prompt, answer } = setup();
+    prompt(1);
+    expect(sent(text(NOTICE), done, text(NOTICE))).toEqual([]);
+    answer(1);
+    expect(sent(text(NOTICE))).toEqual([REJECTED]);
+  });
+
+  it("lets a reported rejection win over the text", () => {
+    const weekly = { status: "rejected", resets_at: AT, window: "seven_day", overage: null };
+    const fiveHour = { ...weekly, window: "five_hour" };
+    expect(setup().sent(report("rejected", "seven_day"), text(NOTICE))).toEqual([weekly]);
+    expect(setup().sent(text(NOTICE), report("rejected", "seven_day"))).toEqual([REJECTED, weekly, TAKEN_BACK]);
+    // The report replaced the text's window, so taking that back would drop the report.
+    expect(setup().sent(text(NOTICE), report("rejected", "five_hour"), tool)).toEqual([REJECTED, fiveHour]);
+    // One that has reset or recovered does not count.
+    expect(setup().sent(report("rejected", "seven_day", 1), text(NOTICE)).at(-1)).toEqual(REJECTED);
+    expect(setup().sent(report("rejected", "seven_day"), report("allowed", "seven_day"), text(NOTICE)).at(-1)).toEqual(REJECTED);
+  });
+
+  it("keeps sessions apart", () => {
+    const { sent } = setup();
+    expect(sent(text("Working.", "s2"), text(NOTICE))).toEqual([REJECTED]);
   });
 });

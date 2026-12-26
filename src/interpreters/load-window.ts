@@ -3,15 +3,19 @@
 // are old, so they must not arm wakeups or monitors or open tasks (core drops them
 // too). The interpreters see only agent frames, so the request is sniffed on the
 // client side by `sniffLines`, which changes nothing about the relay.
+//
+// It also tracks the open `session/prompt` requests, so that a turn nobody prompted can be told apart.
 
 import { isObject } from "../proxy-sdk/envelope.js";
 
-/** A client line longer than this is not a `session/load`, and is not buffered. */
+/** A client line longer than this is not a `session/load`, and is not buffered. A longer prompt goes unseen. */
 const MAX_LINE_BYTES = 1024 * 1024;
 
 export class LoadWindow {
   /** JSON-RPC id of each `session/load` that has no response yet, to its session id. */
   private readonly pending = new Map<string, string>();
+  /** The same for each `session/prompt`. */
+  private readonly prompts = new Map<string, string>();
 
   /** One client-to-agent line, without its delimiter. */
   onClientLine(line: string): void {
@@ -21,25 +25,32 @@ export class LoadWindow {
     } catch {
       return;
     }
-    if (!isObject(msg) || msg.method !== "session/load" || !isObject(msg.params)) {
+    if (!isObject(msg) || (msg.method !== "session/load" && msg.method !== "session/prompt") || !isObject(msg.params)) {
       return;
     }
     const { id } = msg;
     const { sessionId } = msg.params;
     if ((typeof id === "string" || typeof id === "number") && typeof sessionId === "string") {
-      this.pending.set(JSON.stringify(id), sessionId);
+      (msg.method === "session/load" ? this.pending : this.prompts).set(JSON.stringify(id), sessionId);
     }
   }
 
   /** One agent-to-client message: a response (no `method`) closes the window of its id. */
   onAgentFrame(value: Record<string, unknown>): void {
     if (value.method === undefined && value.id !== undefined) {
-      this.pending.delete(JSON.stringify(value.id));
+      const id = JSON.stringify(value.id);
+      this.pending.delete(id);
+      this.prompts.delete(id);
     }
   }
 
   isLoading(sessionId: string): boolean {
     return [...this.pending.values()].includes(sessionId);
+  }
+
+  /** The id of the session's latest open prompt, or null while nobody prompted it. */
+  openPrompt(sessionId: string): string | null {
+    return [...this.prompts].reverse().find(([, prompted]) => prompted === sessionId)?.[0] ?? null;
   }
 }
 

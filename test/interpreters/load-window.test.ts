@@ -45,6 +45,20 @@ describe("LoadWindow", () => {
     }
   });
 
+  it("names the open prompt of a session, the latest first", () => {
+    const window = new LoadWindow();
+    expect(window.openPrompt("s1")).toBeNull();
+    window.onClientLine(load(1, "s1", "session/prompt"));
+    window.onClientLine(load("1", "s1", "session/prompt"));
+    window.onClientLine(load(2, "s2", "session/prompt"));
+    expect(window.openPrompt("s1")).toBe('"1"');
+    window.onAgentFrame({ jsonrpc: "2.0", id: "1", error: { code: -32603, message: "limit" } });
+    expect(window.openPrompt("s1")).toBe("1");
+    window.onAgentFrame({ jsonrpc: "2.0", id: 1, result: {} });
+    expect(window.openPrompt("s1")).toBeNull();
+    expect(window.openPrompt("s2")).toBe("2");
+  });
+
   it("ignores other methods, mentions of session/load, and malformed lines", () => {
     const window = new LoadWindow();
     for (const line of [
