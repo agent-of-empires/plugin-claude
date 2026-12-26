@@ -29,22 +29,49 @@ function kindOf(errorKind: string): TurnErrorKind | undefined {
   return Object.hasOwn(KINDS, errorKind) ? KINDS[errorKind] : undefined;
 }
 
+function isEscaped(message: string, at: number): boolean {
+  let start = at;
+  while (message[start - 1] === "\\") {
+    start--;
+  }
+  return (at - start) % 2 === 1;
+}
+
+/** Where the `{` that pairs with the message's last `}` is, or -1. Only that one can open an object running to the end. */
+function trailingObjectStart(message: string): number {
+  let depth = 0;
+  let inString = false;
+  for (let at = message.lastIndexOf("}"); at >= 0; at--) {
+    const char = message[at];
+    if (char === '"') {
+      if (!isEscaped(message, at)) {
+        inString = !inString;
+      }
+    } else if (!inString && char === "}") {
+      depth++;
+    } else if (!inString && char === "{" && --depth === 0) {
+      return at;
+    }
+  }
+  return -1;
+}
+
 /** The prose before the JSON object a message ends with, and that object's string `errorKind`. */
 function flattened(message: string): { prose: string; kind: string } | null {
-  for (let at = message.indexOf("{"); at >= 0; at = message.indexOf("{", at + 1)) {
-    let data: unknown;
-    try {
-      data = JSON.parse(message.slice(at));
-    } catch {
-      continue;
-    }
-    // The first object that parses decides, as in core.
-    if (!isObject(data) || typeof data.errorKind !== "string") {
-      return null;
-    }
-    return { prose: message.slice(0, at).replace(/[:\s]+$/, ""), kind: data.errorKind };
+  const at = trailingObjectStart(message);
+  if (at < 0) {
+    return null;
   }
-  return null;
+  let data: unknown;
+  try {
+    data = JSON.parse(message.slice(at));
+  } catch {
+    return null;
+  }
+  if (!isObject(data) || typeof data.errorKind !== "string") {
+    return null;
+  }
+  return { prose: message.slice(0, at).replace(/(?<![:\s])[:\s]+$/, ""), kind: data.errorKind };
 }
 
 /** The turn error a `session/prompt` error names, or null for a plain error. */
