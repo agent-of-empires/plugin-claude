@@ -1,11 +1,11 @@
-# Ledger of Claude-only core e2e tests that core PR #7625 (open) deletes and that plugin-claude cannot
-# port yet (core issue #7626). It is NOT part of cases.toml: it adds no case id and does not
-# change the 50-row assertion. Nothing reads this file; it is a to-do list for later ports.
+# Ledger of Claude-only core e2e tests that core PR #7625 (merged 2026-12-24) deletes and that
+# plugin-claude cannot port yet (core issue #7626). It is NOT part of cases.toml: it adds no case
+# id and does not change the 50-row assertion. Nothing reads this file; it is a to-do list for later ports.
 #
 # Originals: `git show cbf5001c80:tests/e2e/<file>` in agent-of-empires/agent-of-empires.
 #
-# Also deleted by core PR #7625 (open) and not listed as blocked here, because the issue says they are
-# covered elsewhere:
+# Also deleted by core PR #7625 (merged 2026-12-24) and not listed as blocked here, because the
+# issue says they are covered elsewhere:
 #   - cli_fork_from_inherits_source_session_sandbox_in_both_directions: a core unit test
 #     covers the inheritance (cli_fork_inherits_sandbox_image_extra_env_and_hook_env).
 #   - fork_structured_e2e.rs: restored in core on a neutral agent (the structured fork
@@ -15,9 +15,11 @@
 #     where the original typed the title into the TUI New Session dialog.
 #   - fork_from_mismatched_tool_is_refused_at_launch is case T12 (test/e2e/parity-fork.test.ts).
 #
-# Common gap (core v1.31.0): resume and capture are declarable at plugin API 62 and 72
-# (core #7485, #7660 merged), but this plugin declares neither. The plugin capture backends
-# are only `omp` or `extension_sidecar`, and declaring capture makes core skip native store
+# Common gap (core v1.31.0): basic `launch.resume` and `launch.capture` predate plugin API 52,
+# core #7485 added `launch.capture.preassign` (needs a `flag_pair` `resume` and the
+# `extension_sidecar` backend) at API 62, and core #7660 added `launch.resume_command` and
+# `launch.managed_argv` at API 72. This plugin declares no resume or capture. The plugin capture
+# backends are only `omp` or `extension_sidecar`, and declaring capture makes core skip native store
 # routing (CLAUDE_CONFIG_DIR; src/session/instance/execution.rs:2330-2340 at v1.31.0), which
 # conflicts with the store test below. Fork declarations (core #5314) are still open.
 # Recovery policy (core #7480) and extension_sidecar capture (core #7480, #7481) are open.
@@ -55,7 +57,7 @@ A custom agent (`custom_agents` plus `agent_detect_as` mapped onto claude) resol
 alias, not the raw tool name. Its launch pins a `--session-id`, and after a stop and restart
 the same id is pinned again (core issues #3576 and #3638).
 """
-blocked_by = "plugin-claude #3 (resume and pre-minted id declarations); core #5313 (pre-minted ids), #7480 (recovery policy). Resume is declarable at API 62 (core #7485), the recovery policy is not."
+blocked_by = "plugin-claude #3 (resume and pre-minted id declarations); core #5313 (pre-minted ids), #7480 (recovery policy). `launch.resume` predates API 52 (`launch.capture.preassign` is API 62, core #7485; `launch.resume_command` is API 72, core #7660), the recovery policy is not declarable."
 missing = "A plugin declaration of the pinned `--session-id` and resume argv, a recovery policy declaration (core #7480), and core support to resolve `agent_detect_as` aliases to a plugin-declared tool. The core helper assert_pins_survive_restart has no plugin-side equivalent."
 
 [[test]]
@@ -69,7 +71,7 @@ outcome unconfirmed" (core main text; v1.30.0 printed "Restart finalization is p
 reservation is left on the row, the stored id and transcript
 are unchanged, and the agent was launched with `--resume`.
 """
-blocked_by = "plugin-claude #3 (resume declarations); core #7480 (recovery policy). Resume is declarable at API 62 (core #7485), but declaring capture also changes store routing (see the header)."
+blocked_by = "plugin-claude #3 (resume declarations); core #7480 (recovery policy). `launch.resume` predates API 52 (`launch.capture.preassign` is API 62, core #7485; `launch.resume_command` is API 72, core #7660), but declaring capture also changes store routing (see the header)."
 missing = "Plugin-declared resume argv (`--resume <id>`), a fake agent that logs its args, a tmux shim that fails the window_linked probe, and direct edits of the stored session row (core fixtures: patch_session, seed_claude_transcript)."
 
 [[test]]

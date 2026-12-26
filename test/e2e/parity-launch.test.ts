@@ -10,8 +10,8 @@
 // fallback's, reach the launch. T10 does the same in its own HOME with the session-name
 // flag (the stub's --help advertises both --name and --x-name). The disable then enable case below reuses the changed yolo flag to show the fallback returns.
 //
-// Rows left pending have no observable here: T11/T12 (resume and fork argv are not
-// declarable at API 52), T18 (the Enter delay is a timing), T39 (recorded stores).
+// Rows left pending have no observable here: T11 (this plugin declares no resume
+// argv), T18 (the Enter delay is a timing), T39 (recorded stores).
 import fs from "node:fs";
 import path from "node:path";
 import { parse } from "smol-toml";
