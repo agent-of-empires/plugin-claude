@@ -155,6 +155,10 @@ status = "running"
 # input-box reads, and "stale scrollback does not count", are not expressible. No match reads idle.
 # Order matters: waiting dialogs first, then the interrupt banner (idle), then running signs.
 # Core reads these only for sessions launched through this declaration. Widening: agent-of-empires#7838. Fixtures: test/fixtures/detect.
+# The spinner rule (glyph, capital letter, up to 80 characters, ellipsis) matches any such line, so
+# a quoted or prose line can read as running. Core's `labelled_spinner` rule reads labels of three
+# or more words as running only when a token counter follows; plugin pane rules cannot express that
+# guard (agent-of-empires#7838).
 [agent_integrations.detection]
 mode = "native_or_pane"
 
