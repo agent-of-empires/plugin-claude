@@ -13,6 +13,7 @@
     "lint": "eslint src test",
     "test": "vitest run",
     "test:e2e": "vitest run --config vitest.e2e.config.ts",
+    "test:e2e:docker": "AOE_E2E_DOCKER=1 vitest run --config vitest.e2e.config.ts .docker.test.ts",
     "test:parity": "cargo test --locked --manifest-path tests/manifest/Cargo.toml && npm run test:e2e"
   },
   "devDependencies": {

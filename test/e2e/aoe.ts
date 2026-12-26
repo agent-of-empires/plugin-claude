@@ -3,6 +3,7 @@ import { createHash } from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { expect } from "vitest";
 
 const repoRoot = path.resolve(import.meta.dirname, "../..");
 
@@ -200,6 +201,57 @@ export function makeSandbox(aoe: string): AoeSandbox {
   const run = (args: string[]) => spawnSync(aoe, args, { cwd: home, encoding: "utf8", env, timeout: 240_000 });
   return { home, record, run };
 }
+
+/** Dev-install the staged plugin; `edit` rewrites the staged manifest first. */
+export function install(box: AoeSandbox, edit?: (text: string) => string): void {
+  const plugin = stageSource(box.home);
+  if (edit) {
+    const file = path.join(plugin, "aoe-plugin.toml");
+    fs.writeFileSync(file, edit(fs.readFileSync(file, "utf8")));
+  }
+  const result = box.run(["plugin", "install", "--dev", "--yes", plugin]);
+  expect(result.status, `${result.stdout}\n${result.stderr}`).toBe(0);
+}
+
+export function swap(text: string, from: string, to: string): string {
+  if (!text.includes(from)) throw new Error(`aoe-plugin.toml no longer holds ${from}`);
+  return text.replace(from, to);
+}
+
+/** Add a session on a fresh project dir, launch it, and return the argv the stub recorded. */
+export async function launch(box: AoeSandbox, args: string[] = []): Promise<{ project: string; argv: string[] }> {
+  // The real path: aoe canonicalizes the project before it writes the trust record.
+  const project = fs.realpathSync(fs.mkdtempSync(path.join(box.home, "proj-")));
+  fs.rmSync(box.record, { force: true });
+  const add = box.run(["add", project, "--tool", "claude", "--terminal-view", "--launch", ...args]);
+  // The stub exits at once, so aoe reports "launch not confirmed" with a non-zero status after
+  // it has spawned the agent. The session must exist; the record file proves the launch.
+  expect(add.stdout, `${add.stdout}\n${add.stderr}`).toContain("Added session");
+  return { project, argv: (await waitForRecord(box.record)).slice(1) };
+}
+
+export interface Settings {
+  theme?: string;
+  hooks: Record<string, { hooks: { command: string }[] }[]>;
+}
+
+/** Write a settings file that holds a user's own hook and key, which aoe must keep. */
+export function seedUserSettings(file: string): void {
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  const user = { theme: "dark", hooks: { Stop: [{ hooks: [{ type: "command", command: "echo user-stop" }] }] } };
+  fs.writeFileSync(file, JSON.stringify(user));
+}
+
+export function approveHooks(box: AoeSandbox): void {
+  const approve = box.run(["hooks", "approve"]);
+  expect(approve.status, `${approve.stdout}\n${approve.stderr}`).toBe(0);
+}
+
+export interface Trust {
+  projects: Record<string, { hasTrustDialogAccepted?: boolean }>;
+}
+
+export const readJson = <T>(file: string) => JSON.parse(fs.readFileSync(file, "utf8")) as T;
 
 /**
  * Tear a sandbox down: kill the tmux server on its private socket, stop the daemon and drop

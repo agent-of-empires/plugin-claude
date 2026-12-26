@@ -147,6 +147,8 @@ test/                  worker-contract and framing tests
 test/interpreters/     interpreter, tailer and tracker tests
 test/e2e/              install smoke, proxy-hello lint-stream check and parity launch cases against the pinned aoe release
                        (npm run test:e2e, npm run test:parity; both need tmux on PATH)
+                       *.docker.test.ts run only with npm run test:e2e:docker, which needs
+                       Docker; the uninstall case is Linux only
 tests/aoe-pin.toml     the single core pin (version + rev)
 tests/parity/          parity case list
 tests/manifest/        Rust crate that validates the manifest against a pinned core release

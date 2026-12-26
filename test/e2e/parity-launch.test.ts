@@ -10,15 +10,27 @@
 // fallback's, reach the launch. T10 does the same in its own HOME with the session-name
 // flag (the stub's --help advertises both --name and --x-name). The disable then enable case below reuses the changed yolo flag to show the fallback returns.
 //
-// Rows left pending have no observable here: T9 (`--append-system-prompt` is applied on
-// the sandbox path only), T11/T12 (resume and fork argv are not declarable at API 52),
-// T18 (the Enter delay is a timing), T39 (recorded stores), T43/T44 (`aoe uninstall`,
-// `agent_hooks`).
+// Rows left pending have no observable here: T11/T12 (resume and fork argv are not
+// declarable at API 52), T18 (the Enter delay is a timing), T39 (recorded stores).
 import fs from "node:fs";
 import path from "node:path";
 import { parse } from "smol-toml";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { type AoeSandbox, cleanupAoe, ensureAoe, makeSandbox, stageSource, teardownSandbox, waitForRecord } from "./aoe";
+import {
+  approveHooks,
+  type AoeSandbox,
+  cleanupAoe,
+  ensureAoe,
+  install,
+  launch,
+  makeSandbox,
+  readJson,
+  seedUserSettings,
+  type Settings,
+  swap,
+  teardownSandbox,
+  type Trust,
+} from "./aoe";
 
 const root = path.resolve(import.meta.dirname, "../..");
 const manifest = fs.readFileSync(path.join(root, "aoe-plugin.toml"), "utf8");
@@ -31,41 +43,9 @@ beforeAll(async () => {
 });
 afterAll(() => cleanupAoe());
 
-/** Dev-install the staged plugin; `edit` rewrites the staged manifest first. */
-function install(box: AoeSandbox, edit?: (text: string) => string): void {
-  const plugin = stageSource(box.home);
-  if (edit) {
-    const file = path.join(plugin, "aoe-plugin.toml");
-    fs.writeFileSync(file, edit(fs.readFileSync(file, "utf8")));
-  }
-  const result = box.run(["plugin", "install", "--dev", "--yes", plugin]);
-  expect(result.status, `${result.stdout}\n${result.stderr}`).toBe(0);
-}
-
-/** Add a session on a fresh project dir, launch it, and return the argv the stub recorded. */
-async function launch(box: AoeSandbox, args: string[] = []): Promise<{ project: string; argv: string[] }> {
-  // The real path: aoe canonicalizes the project before it writes the trust record.
-  const project = fs.realpathSync(fs.mkdtempSync(path.join(box.home, "proj-")));
-  fs.rmSync(box.record, { force: true });
-  const add = box.run(["add", project, "--tool", "claude", "--terminal-view", "--launch", ...args]);
-  // The stub exits at once, so aoe reports "launch not confirmed" with a non-zero status after
-  // it has spawned the agent. The session must exist; the record file proves the launch.
-  expect(add.stdout, `${add.stdout}\n${add.stderr}`).toContain("Added session");
-  return { project, argv: (await waitForRecord(box.record)).slice(1) };
-}
-
-interface Settings {
-  theme?: string;
-  hooks: Record<string, unknown>;
-}
-interface Trust {
-  projects: Record<string, { hasTrustDialogAccepted?: boolean }>;
-}
 interface Manifest {
   agent_integrations: { hooks: { events: { event: string }[] } }[];
 }
-
-const readJson = <T>(file: string) => JSON.parse(fs.readFileSync(file, "utf8")) as T;
 
 describe("claude terminal launch from the plugin declaration", () => {
   let box: AoeSandbox;
@@ -79,9 +59,7 @@ describe("claude terminal launch from the plugin declaration", () => {
 
     // A user hook group and an unrelated key, seeded before the install so that the install
     // must keep them and the snapshot below shows anything the install itself wrote.
-    fs.mkdirSync(path.dirname(settingsFile), { recursive: true });
-    const user = { theme: "dark", hooks: { Stop: [{ hooks: [{ type: "command", command: "echo user-stop" }] }] } };
-    fs.writeFileSync(settingsFile, JSON.stringify(user));
+    seedUserSettings(settingsFile);
     install(box);
 
     // Launch before `aoe hooks approve`: core adds the session but refuses the launch (exit 0), so no stub runs. Assert the
@@ -91,8 +69,7 @@ describe("claude terminal launch from the plugin declaration", () => {
     expect(`${refused.stdout}\n${refused.stderr}`).toMatch(/have not been approved/i);
     settingsBeforeApproval = fs.readFileSync(settingsFile, "utf8");
 
-    const approve = box.run(["hooks", "approve"]);
-    expect(approve.status, `${approve.stdout}\n${approve.stderr}`).toBe(0);
+    approveHooks(box);
     yolo = await launch(box, ["--yolo"]);
   });
 
@@ -134,13 +111,10 @@ describe("a changed manifest value reaches the launch (the plugin, not core's fa
   let box: AoeSandbox;
   let launched: { project: string; argv: string[] };
 
-  const swap = (text: string, from: string, to: string): string => {
-    if (!text.includes(from)) throw new Error(`aoe-plugin.toml no longer holds ${from}`);
-    return text.replace(from, to);
-  };
-
   beforeAll(async () => {
     box = makeSandbox(aoe);
+    const settingsFile = path.join(box.home, ".claude-x/settings.json");
+    seedUserSettings(settingsFile);
     install(box, (text) =>
       swap(
         swap(
@@ -152,8 +126,7 @@ describe("a changed manifest value reaches the launch (the plugin, not core's fa
         'file = ".claude-x.json"',
       ),
     );
-    const approve = box.run(["hooks", "approve"]);
-    expect(approve.status, `${approve.stdout}\n${approve.stderr}`).toBe(0);
+    approveHooks(box);
     launched = await launch(box, ["--yolo"]);
   });
 
@@ -175,6 +148,30 @@ describe("a changed manifest value reaches the launch (the plugin, not core's fa
     const trust = readJson<Trust>(path.join(box.home, ".claude-x.json"));
     expect(trust.projects[launched.project].hasTrustDialogAccepted).toBe(true);
     expect(fs.existsSync(path.join(box.home, ".claude.json"))).toBe(false);
+  });
+
+  it("T44 agent_hooks = false removes the status hooks and keeps the identity and user hooks", async () => {
+    const settingsFile = path.join(box.home, ".claude-x/settings.json");
+    const hooks = () =>
+      Object.entries(readJson<Settings>(settingsFile).hooks).flatMap(([event, groups]) =>
+        groups.flatMap((group) => group.hooks.map(({ command }) => `${event}: ${command}`)),
+      );
+    expect(hooks()).toContainEqual(expect.stringMatching(/^Stop: .*aoe-hooks/));
+
+    const config = path.join(box.home, ".config/agent-of-empires/config.toml");
+    const text = fs
+      .readFileSync(config, "utf8")
+      .replace(/^agent_hooks\s*=.*\n/m, "")
+      .replace("[session]\n", "[session]\nagent_hooks = false\n");
+    expect(text).toContain("agent_hooks = false");
+    fs.writeFileSync(config, text);
+    await launch(box);
+
+    const identity =
+      `sh -c '[ -n "$AOE_INSTANCE_ID" ] || exit 0; [ -n "$AOE_HOOK_BIN" ] || exit 0; [ -x "$AOE_HOOK_BIN" ] || exit 0; ` +
+      `"$AOE_HOOK_BIN" __extract-session-id --field session-id --agent claude 2>/dev/null; exit 0 # aoe-hooks'`;
+    expect(hooks().sort()).toEqual([`SessionStart: ${identity}`, "Stop: echo user-stop", `UserPromptSubmit: ${identity}`]);
+    expect(readJson<Settings>(settingsFile).theme).toBe("dark");
   });
 });
 
@@ -226,13 +223,8 @@ describe("a typed title names the agent session through the declared flag", () =
     const config = path.join(box.home, ".config/agent-of-empires/config.toml");
     fs.writeFileSync(config, fs.readFileSync(config, "utf8").replace("[session]\n", "[session]\nname_agent_session = true\n"));
     expect(fs.readFileSync(config, "utf8")).toContain("name_agent_session = true");
-    install(box, (text) => {
-      const from = 'session_name_flag = "--name"';
-      if (!text.includes(from)) throw new Error(`aoe-plugin.toml no longer holds ${from}`);
-      return text.replace(from, 'session_name_flag = "--x-name"');
-    });
-    const approve = box.run(["hooks", "approve"]);
-    expect(approve.status, `${approve.stdout}\n${approve.stderr}`).toBe(0);
+    install(box, (text) => swap(text, 'session_name_flag = "--name"', 'session_name_flag = "--x-name"'));
+    approveHooks(box);
     argv = (await launch(box, ["--title", title])).argv;
   });
 
