@@ -22,8 +22,8 @@
 # backends are only `omp` or `extension_sidecar`, and declaring capture makes core skip native store
 # routing (CLAUDE_CONFIG_DIR; src/session/instance/execution.rs:2330-2340 at v1.31.0), which
 # conflicts with the store test below. Fork declarations (core #5314) are still open.
-# The unwritten-pin downgrade (core #7480) and sidecar capture with a preassigned id (core #7481)
-# are open.
+# The unwritten-pin downgrade (core #7480) is open. `extension_sidecar` capture, also with a
+# preassigned id, works at v1.31.0 (core #7481 awaits closure).
 
 [[test]]
 name = "claude_shared_project_correlation_variant1_sidecar_authoritative"
@@ -34,7 +34,7 @@ Two Claude sessions share one project. Each has a hook sidecar that reports its 
 After the TUI loads them, each session's stored id equals its own sidecar id, even when one
 session has no transcript file and a peer's transcript exists.
 """
-blocked_by = "plugin-claude #3 (identity capture declarations); core #7480 and #7481 (open: extension_sidecar capture). The plugin capture backends are only omp or extension_sidecar, so the Claude hook sidecar is not a declarable source yet."
+blocked_by = "plugin-claude #3 (identity capture declarations); core #7480 (recovery policy). `extension_sidecar` capture is declarable, but this plugin declares none (see the header)."
 missing = "An extension_sidecar capture declaration, a daemon-only poller to resolve the sidecar ids (unverified: core src/server/reload.rs:2497), a Claude hook shim that writes per-pane sidecars, and a way to read each session's stored agent_session_id (core fixture: agent_session_id_of)."
 
 [[test]]
@@ -46,7 +46,7 @@ Same two-session setup, but session A has no sidecar. A keeps its launch-pinned 
 its own and the peer's transcript files exist: shared transcript files are not an identity
 source. The peer still resolves from its own sidecar.
 """
-blocked_by = "plugin-claude #3; core #5313, #7480 and #7481 (as variant 1)."
+blocked_by = "plugin-claude #3; core #7480 (as variant 1)."
 missing = "Same as variant 1, plus a launch-time pre-minted session id declaration (core #5313) so there is a pinned id to keep."
 
 [[test]]
@@ -58,7 +58,7 @@ A custom agent (`custom_agents` plus `agent_detect_as` mapped onto claude) resol
 alias, not the raw tool name. Its launch pins a `--session-id`, and after a stop and restart
 the same id is pinned again (core issues #3576 and #3638).
 """
-blocked_by = "plugin-claude #3 (resume and pre-minted id declarations); core #5313 (pre-minted ids), #7480 (recovery policy). `launch.resume` predates API 52 and `launch.capture.preassign` is API 62 (core #7485); the recovery policy is not declarable."
+blocked_by = "plugin-claude #3 (resume and pre-minted id declarations); core #7480 (recovery policy). `launch.resume` predates API 52 and `launch.capture.preassign` is API 62 (core #7485); the recovery policy is not declarable."
 missing = "A plugin declaration of the pinned `--session-id` and resume argv, a recovery policy declaration (core #7480), and core support to resolve `agent_detect_as` aliases to a plugin-declared tool. The core helper assert_pins_survive_restart has no plugin-side equivalent."
 
 [[test]]
