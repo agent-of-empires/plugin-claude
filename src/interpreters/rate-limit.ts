@@ -184,7 +184,12 @@ export function createRateLimit(limits: TurnLimits = new TurnLimits()): Interpre
     switch (update.sessionUpdate) {
       case "agent_message_chunk": {
         const { content } = update;
-        return isObject(content) && typeof content.text === "string" ? readText(turn, content.text, limits, sessionId).map(signal) : [];
+        if (isObject(content) && typeof content.text === "string") {
+          return readText(turn, content.text, limits, sessionId).map(signal);
+        }
+        // An image or other content: the sentence is not the whole output.
+        turn.text = null;
+        return takeBack(turn).map(signal);
       }
       case "tool_call":
       case "user_message_chunk":

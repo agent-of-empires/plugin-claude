@@ -135,6 +135,14 @@ describe("a limit that comes only as text", () => {
     }
   });
 
+  it("does not count a sentence next to content that is not text", () => {
+    const image = update({ sessionUpdate: "agent_message_chunk", content: { type: "image", data: "aGk=", mimeType: "image/png" } });
+    expect(setup().sent(image, text(NOTICE))).toEqual([]);
+    expect(setup().sent(text(NOTICE), image)).toEqual([REJECTED, TAKEN_BACK]);
+    // What Claude reported itself stays.
+    expect(setup().sent(report("rejected", "seven_day"), image)).toHaveLength(1);
+  });
+
   it("starts over after a turn that stalled, as core does after two minutes", () => {
     for (const before of [text("Working."), tool]) {
       const { sent, wait } = setup();
