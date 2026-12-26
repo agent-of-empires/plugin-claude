@@ -1,6 +1,6 @@
 {
   "name": "claude",
-  "version": "0.3.0",
+  "version": "0.4.0",
   "description": "Claude Code integration plugin for Agent of Empires",
   "type": "module",
   "license": "MIT",
