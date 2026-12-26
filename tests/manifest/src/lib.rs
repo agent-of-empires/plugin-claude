@@ -315,8 +315,10 @@ mod tests {
     /// listed fields. While the plugin claims the tool, its values replace the fallback.
     #[test]
     fn claude_entry_matches_pinned_core_fallback() {
-        // Declared by the plugin only: the ACP takeover and the client profile.
-        const PLUGIN_ONLY: &[&str] = &["acp", "profile"];
+        // Declared by the plugin only: the ACP takeover, the client profile, the pane detection
+        // rules (core keeps them in detect/claude.toml, not in the agent fallback) and the
+        // provider version range (the fallback has none).
+        const PLUGIN_ONLY: &[&str] = &["acp", "profile", "detection", "provider_versions"];
         // Declared by the fallback only: the plugin does not declare them yet
         // (resume, sandbox mounts; tracked in #3 and #4). Drop an entry when it lands.
         const FALLBACK_ONLY: &[&str] = &[
