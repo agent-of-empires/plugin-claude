@@ -154,11 +154,43 @@ describe("claude lifecycle interpreter", () => {
     });
 
     it("emits nothing without a usable delay", () => {
-      for (const raw of [{}, { delaySeconds: "soon" }, { delaySeconds: "" }, { delaySeconds: "Infinity" }, { delaySeconds: -1 }, { delaySeconds: null }, { delaySeconds: 1e20 }, { delaySeconds: 3e11 }, { delaySeconds: "1e999" }]) {
+      for (const raw of [{}, { delaySeconds: "soon" }, { delaySeconds: "" }, { delaySeconds: "Infinity" }, { delaySeconds: -1 }, { delaySeconds: null }, { delaySeconds: "1e999" }]) {
         expect(interpret(retitled("t", raw, "ScheduleWakeup")), JSON.stringify(raw)).toEqual([]);
       }
       expect(interpret(call("t", "ScheduleWakeup"))).toEqual([]);
       expect(interpret(call("t", "ScheduleWakeup", { delaySeconds: 0 }))).toHaveLength(1);
+    });
+
+    it("covers the wait with a lease until the latest wake time", () => {
+      let clock = NOW;
+      interpret = createClaudeLifecycle(tracker, () => clock);
+      const lease = (id: string, delaySeconds: number, sessionId = SESSION) => {
+        const out = interpret(frame({ sessionUpdate: "tool_call", toolCallId: id, title: "ScheduleWakeup", rawInput: { delaySeconds } }, sessionId));
+        expect(out).toHaveLength(1);
+        return expectValid(out[0]).lease;
+      };
+      const held = (ttl_ms: number) => ({ id: "wakeup", kind: "task", op: "acquire", ttl_ms });
+      expect(lease("a", 600)).toEqual(held(600_000));
+      clock += 60_000;
+      // A shorter wake does not shorten the cover, and another session has its own.
+      expect(lease("b", 60)).toEqual(held(540_000));
+      expect(lease("c", 60, "other")).toEqual(held(60_000));
+      expect(lease("d", 1200)).toEqual(held(1_200_000));
+      clock += 1_200_001;
+      expect(lease("e", 0)).toEqual(held(1));
+      expect(lease("f", 0.0005)).toEqual(held(1));
+      expect(lease("g", 3600)).toEqual(held(3_600_000));
+      // A clock set back must not push the ttl past the lease maximum, which would end the proxy.
+      clock -= 60_000;
+      expect(lease("h", 5)).toEqual(held(3_600_000));
+    });
+
+    it("cuts a longer delay to an hour (core: a_wakeup_delay_is_cut_to_an_hour)", () => {
+      for (const delaySeconds of [3601, 1e20, "7200"]) {
+        const e = only(call(`t${delaySeconds}`, "ScheduleWakeup", { delaySeconds }));
+        expect(e.aoe.wakeup?.at).toBe("2026-12-19T11:00:00.000Z");
+        expect(e.aoe.lease?.ttl_ms).toBe(3_600_000);
+      }
     });
 
     it("rejects a long malformed delay in linear time and still accepts every numeric form", () => {

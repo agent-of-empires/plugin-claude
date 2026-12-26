@@ -4,7 +4,7 @@
 //   Bash with toolResponse.backgroundTaskId     -> background_task started + monitor
 //   Workflow with status "async_launched"       -> background_task + workflow_run started
 //   TaskStop "Successfully stopped task ..."    -> background_task ended (stopped)
-//   ScheduleWakeup with rawInput.delaySeconds   -> wakeup
+//   ScheduleWakeup with rawInput.delaySeconds   -> wakeup + a lease until the wake time
 //   Monitor with rawInput.description/.command  -> monitor
 //
 // Every emission rides on a `tool_call_update` of the same tool call with no other
@@ -12,7 +12,7 @@
 // frame reaches the reducer as an empty update. The ends of tasks come from the
 // transcript, see `task-transcript.ts`.
 
-import { isObject } from "../proxy-sdk/envelope.js";
+import { isObject, LEASE_TTL_MAX_MS } from "../proxy-sdk/envelope.js";
 import type { AoePrimitives, Emission, Frame, Interpreter } from "../proxy-sdk/index.js";
 import type { LoadWindow } from "./load-window.js";
 import { carrier, type Tracker } from "./tracker.js";
@@ -30,15 +30,16 @@ function remember<V>(map: Map<string, V>, key: string, value: V): void {
 
 const text = (value: unknown): string | null => (typeof value === "string" && value.trim() !== "" ? value : null);
 
-const MAX_WAKE_MS = Date.UTC(9999, 11, 31, 23, 59, 59, 999);
+/** Claude cuts a longer delay to this, and so does core. */
+const MAX_DELAY_SECS = 3600;
 
 const NUMERIC = /^[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?$/;
 
-/** `delaySeconds` as a finite, non-negative number of seconds: a number or a numeric string. */
+/** `delaySeconds` as a finite, non-negative number of seconds, at most an hour: a number or a numeric string. */
 function delaySeconds(raw: Record<string, unknown>): number | null {
   const value = raw.delaySeconds;
   const secs = typeof value === "number" ? value : typeof value === "string" && NUMERIC.test(value) ? Number(value) : NaN;
-  return Number.isFinite(secs) && secs >= 0 ? secs : null;
+  return Number.isFinite(secs) && secs >= 0 ? Math.min(secs, MAX_DELAY_SECS) : null;
 }
 
 /**
@@ -59,6 +60,8 @@ function metadataOnly(update: Record<string, unknown>): boolean {
 export function createClaudeLifecycle(tracker: Tracker, now: () => number = Date.now, loadWindow?: LoadWindow): Interpreter {
   const titles = new Map<string, string>();
   const armed = new Map<string, true>();
+  /** Each session's latest wake time: core arms no watchdog for a claimed wakeup, so a lease covers it until then. */
+  const wakes = new Map<string, number>();
 
   return (frame: Frame): Emission[] => {
     const { value } = frame;
@@ -93,12 +96,16 @@ export function createClaudeLifecycle(tracker: Tracker, now: () => number = Date
       if (tool === "ScheduleWakeup" && !armed.has(mark)) {
         const secs = delaySeconds(raw);
         if (secs !== null) {
-          const at = now() + secs * 1000;
-          // RFC 3339 has four-digit years; core refuses a wake time it cannot represent.
-          if (at <= MAX_WAKE_MS) {
-            remember(armed, mark, true);
-            return out({ wakeup: { at: new Date(at).toISOString(), reason: typeof raw.reason === "string" ? raw.reason : null } });
-          }
+          const seen = now();
+          const at = seen + secs * 1000;
+          const until = Math.max(at, wakes.get(sessionId) ?? 0);
+          remember(armed, mark, true);
+          remember(wakes, sessionId, until);
+          return out({
+            wakeup: { at: new Date(at).toISOString(), reason: typeof raw.reason === "string" ? raw.reason : null },
+            // One id per session: a shorter second wake keeps the cover of the first. It expires on its own.
+            lease: { id: "wakeup", kind: "task", op: "acquire", ttl_ms: Math.min(Math.max(1, Math.ceil(until - seen)), LEASE_TTL_MAX_MS) },
+          });
         }
       } else if (tool === "Monitor" && !armed.has(mark)) {
         // The adapter's initial tool call carries empty args, which must not arm it.
