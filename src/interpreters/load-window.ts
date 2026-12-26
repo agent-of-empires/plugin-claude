@@ -56,6 +56,7 @@ export class LoadWindow {
             this.replaced.add(older);
           }
         }
+        this.replaced.delete(JSON.stringify(id));
         this.prompts.set(JSON.stringify(id), sessionId);
         this.changed(sessionId);
       }
