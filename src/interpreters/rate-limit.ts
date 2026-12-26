@@ -9,15 +9,23 @@
 //
 // The primitive rides on an `ephemeral` copy of the adapter's update without its `_meta`, so
 // the usage numbers do not reach the reducer twice.
+//
+// Claiming `rate_limit` also turns off core's reading of a limit that comes only as text
+// (`AgentTurnText`): a turn nobody prompted, whose whole output is one limit sentence. Such a
+// sentence becomes a rejected window too, taken back when the turn goes on. Core ignores a
+// rejected window with no reset, so a sentence whose reset cannot be read sends nothing.
 
 import { isObject } from "../proxy-sdk/envelope.js";
 import type { Emission, Frame, Interpreter, OverageStatus, RateLimit, RateLimitStatus } from "../proxy-sdk/index.js";
+import { isLimitNotice, limitFromText, NOTICE_MAX_CHARS } from "./limit-text.js";
 import type { LoadWindow } from "./load-window.js";
 
 /** Core reads seconds past this (about year 5138) as milliseconds. */
 const MILLIS_ABOVE = 100_000_000_000;
 const MAX_MS = Date.UTC(9999, 11, 31, 23, 59, 59, 999);
 const MAX_WINDOW_CHARS = 64;
+/** Core ends a turn nobody prompted after this long without a frame (`BETWEEN_PROMPT_STALL_GRACE`). */
+const STALL_MS = 120_000;
 
 function status(value: string): RateLimitStatus {
   return value === "rejected" ? "rejected" : value === "allowed_warning" ? "warning" : "allowed";
@@ -52,25 +60,147 @@ export function rateLimitOf(info: unknown): RateLimit | null {
   return { status: status(info.status), resets_at: resetsAt(info.resetsAt), window, overage: overage(info.overageStatus) };
 }
 
-/** While `loadWindow` says a session is loading, its frames are a replay and emit nothing. */
-export function createRateLimit(loadWindow?: LoadWindow): Interpreter {
+interface Turn {
+  /** The prompt that owns the turn, or null when nobody prompted it. */
+  prompt: string | null;
+  /** Reset of each window Claude reported rejected, as core keeps them. */
+  rejected: Map<string, number>;
+  /** The agent text so far; null once the turn cannot be a lone limit sentence. */
+  text: string | null;
+  /** The window sent for that sentence. */
+  sent: RateLimit | null;
+  /** When the last frame came. */
+  seen: number;
+}
+
+/** What each session's current turn has shown of its limits. Shared with the turn-error interpreter. */
+export class TurnLimits {
+  private readonly turns = new Map<string, Turn>();
+
+  constructor(
+    readonly loadWindow?: LoadWindow,
+    readonly now: () => number = Date.now,
+  ) {}
+
+  /** The session's turn, started over when its prompt has changed. */
+  turn(sessionId: string): Turn {
+    const prompt = this.loadWindow?.openPrompt(sessionId) ?? null;
+    let turn = this.turns.get(sessionId);
+    if (!turn || turn.prompt !== prompt) {
+      turn = { prompt, rejected: new Map(), text: prompt === null ? "" : null, sent: null, seen: this.now() };
+      this.turns.set(sessionId, turn);
+    }
+    return turn;
+  }
+
+  /** Whether Claude reported a window that is still closed: its reset is the authority over any text. */
+  reported(sessionId: string): boolean {
+    const now = this.now();
+    return [...this.turn(sessionId).rejected.values()].some((reset) => reset > now);
+  }
+}
+
+/** The next frame starts another turn that nobody prompted. The window stays sent: core parks on it a moment later. */
+function startOver(turn: Turn): void {
+  turn.rejected.clear();
+  turn.text = "";
+}
+
+/** Takes the sentence's window back, if one was sent. */
+function takeBack(turn: Turn): RateLimit[] {
+  const { sent } = turn;
+  turn.sent = null;
+  return sent ? [{ status: "allowed", resets_at: null, window: sent.window, overage: null }] : [];
+}
+
+/** Records a report by core's rules (`record_primitive_rate_limit`). Returns what the text window needs in turn. */
+function record(turn: Turn, report: RateLimit, now: number): RateLimit[] {
+  const window = report.window ?? "";
+  const rejected = report.status === "rejected" && report.overage !== "allowed";
+  if (rejected && !report.resets_at) {
+    // Core ignores it, so a window sent for the text still stands.
+    return [];
+  }
+  if (turn.sent && (turn.sent.window ?? "") === window) {
+    // Core keeps one reset per window, and the report has just replaced it.
+    turn.sent = null;
+  }
+  if (!rejected) {
+    turn.rejected.delete(window);
+    return [];
+  }
+  const reset = Date.parse(report.resets_at as string);
+  turn.rejected.set(window, reset);
+  return reset > now ? takeBack(turn) : [];
+}
+
+/** Reads one more chunk of agent text. */
+function readText(turn: Turn, chunk: string, limits: TurnLimits, sessionId: string): RateLimit[] {
+  if (turn.text === null) {
+    return [];
+  }
+  // The adapter can restate the whole message after streaming it; core drops that copy.
+  if (turn.text === "" || chunk.trimStart() !== turn.text) {
+    turn.text += turn.text === "" ? chunk.trimStart() : chunk;
+  }
+  if (turn.text.length > NOTICE_MAX_CHARS * 4) {
+    turn.text = null;
+    return takeBack(turn);
+  }
+  if (!isLimitNotice(turn.text)) {
+    // It may still be streaming in.
+    return takeBack(turn);
+  }
+  const limit = limits.reported(sessionId) ? null : limitFromText(turn.text, limits.now());
+  if (!limit) {
+    return [];
+  }
+  turn.sent = limit;
+  return [limit];
+}
+
+/** While the load window says a session is loading, its frames are a replay and emit nothing. */
+export function createRateLimit(limits: TurnLimits = new TurnLimits()): Interpreter {
   return (frame: Frame): Emission[] => {
     const { value } = frame;
     if (value.method !== "session/update" || !isObject(value.params)) {
       return [];
     }
     const { sessionId, update } = value.params;
-    if (typeof sessionId !== "string" || sessionId === "" || !isObject(update) || update.sessionUpdate !== "usage_update") {
+    if (typeof sessionId !== "string" || sessionId === "" || !isObject(update) || limits.loadWindow?.isLoading(sessionId)) {
       return [];
     }
-    if (loadWindow?.isLoading(sessionId) || !isObject(update._meta)) {
-      return [];
+    const turn = limits.turn(sessionId);
+    const now = limits.now();
+    if (turn.prompt === null && now - turn.seen >= STALL_MS) {
+      startOver(turn);
     }
-    const rateLimit = rateLimitOf(update._meta["_claude/rateLimit"]);
-    if (!rateLimit) {
-      return [];
+    turn.seen = now;
+    const signal = (rateLimit: RateLimit): Emission => ({
+      sessionId,
+      update: { sessionUpdate: "agent_message_chunk", content: { type: "text", text: "" } },
+      aoe: { ephemeral: true, rate_limit: rateLimit },
+    });
+    switch (update.sessionUpdate) {
+      case "agent_message_chunk": {
+        const { content } = update;
+        return isObject(content) && typeof content.text === "string" ? readText(turn, content.text, limits, sessionId).map(signal) : [];
+      }
+      case "tool_call":
+      case "user_message_chunk":
+        turn.text = null;
+        return takeBack(turn).map(signal);
+      case "usage_update": {
+        const { _meta: meta, ...body } = update;
+        const rateLimit = isObject(meta) ? rateLimitOf(meta["_claude/rateLimit"]) : null;
+        const after = rateLimit ? record(turn, rateLimit, now) : [];
+        if (update.cost != null && turn.prompt === null) {
+          startOver(turn);
+        }
+        return rateLimit ? [{ sessionId, update: body, aoe: { ephemeral: true, rate_limit: rateLimit } }, ...after.map(signal)] : [];
+      }
+      default:
+        return [];
     }
-    const { _meta: _, ...body } = update;
-    return [{ sessionId, update: body, aoe: { ephemeral: true, rate_limit: rateLimit } }];
   };
 }

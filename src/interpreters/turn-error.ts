@@ -10,9 +10,15 @@
 // `errorKind` is read from the error's `data`, else from the JSON object a flattened message
 // ends with. Any other error sends nothing and stays a plain error. Core reads the primitive
 // only before the error response, so it rides on an ephemeral frame queued ahead of it.
+//
+// The primitive has no reset time, and core no longer reads one from the text. So a `rate_limit`
+// error also carries its window, unless Claude reported one already: from the quota report in its
+// `data.rateLimit` (a turn refused before its first usage sends no other), else from its prose.
 
 import { isObject } from "../proxy-sdk/envelope.js";
-import type { Emission, PromptErrorInterpreter, PromptFailure, TurnError, TurnErrorKind } from "../proxy-sdk/index.js";
+import { limitFromText } from "./limit-text.js";
+import { rateLimitOf, TurnLimits } from "./rate-limit.js";
+import type { Emission, PromptErrorInterpreter, PromptFailure, RateLimit, TurnError, TurnErrorKind } from "../proxy-sdk/index.js";
 
 /** ACP's `AUTH_REQUIRED` error code. */
 const AUTH_REQUIRED = -32000;
@@ -63,12 +69,28 @@ export function turnErrorOf(error: Record<string, unknown>): TurnError | null {
   return split && kind ? { kind, message: split.prose } : null;
 }
 
-export function createTurnError(): PromptErrorInterpreter {
+/** The closed window a `rate_limit` error names, or null when it gives no future reset. */
+function windowOf(error: Record<string, unknown>, message: string, now: number): RateLimit | null {
+  const report = isObject(error.data) ? rateLimitOf(error.data.rateLimit) : null;
+  if (report?.status === "rejected" && report.overage !== "allowed" && report.resets_at && Date.parse(report.resets_at) > now) {
+    return report;
+  }
+  return limitFromText(message, now);
+}
+
+export function createTurnError(limits: TurnLimits = new TurnLimits()): PromptErrorInterpreter {
   return ({ sessionId, error }: PromptFailure): Emission[] => {
     const turnError = turnErrorOf(error);
     if (!turnError) {
       return [];
     }
-    return [{ sessionId, update: { sessionUpdate: "agent_message_chunk", content: { type: "text", text: "" } }, aoe: { ephemeral: true, turn_error: turnError } }];
+    const window = turnError.kind === "rate_limit" && !limits.reported(sessionId) ? windowOf(error, turnError.message ?? "", limits.now()) : null;
+    return [
+      {
+        sessionId,
+        update: { sessionUpdate: "agent_message_chunk", content: { type: "text", text: "" } },
+        aoe: { ephemeral: true, ...(window && { rate_limit: window }), turn_error: turnError },
+      },
+    ];
   };
 }

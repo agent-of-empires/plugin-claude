@@ -154,11 +154,138 @@ describe("claude lifecycle interpreter", () => {
     });
 
     it("emits nothing without a usable delay", () => {
-      for (const raw of [{}, { delaySeconds: "soon" }, { delaySeconds: "" }, { delaySeconds: "Infinity" }, { delaySeconds: -1 }, { delaySeconds: null }, { delaySeconds: 1e20 }, { delaySeconds: 3e11 }, { delaySeconds: "1e999" }]) {
+      for (const raw of [{}, { delaySeconds: "soon" }, { delaySeconds: "" }, { delaySeconds: "Infinity" }, { delaySeconds: -1 }, { delaySeconds: null }, { delaySeconds: "1e999" }]) {
         expect(interpret(retitled("t", raw, "ScheduleWakeup")), JSON.stringify(raw)).toEqual([]);
       }
       expect(interpret(call("t", "ScheduleWakeup"))).toEqual([]);
       expect(interpret(call("t", "ScheduleWakeup", { delaySeconds: 0 }))).toHaveLength(1);
+    });
+
+    it("covers the wait with a lease until the latest wake time", () => {
+      let clock = NOW;
+      interpret = createClaudeLifecycle(tracker, () => clock);
+      const lease = (id: string, delaySeconds: number, sessionId = SESSION) => {
+        const out = interpret(frame({ sessionUpdate: "tool_call", toolCallId: id, title: "ScheduleWakeup", rawInput: { delaySeconds } }, sessionId));
+        expect(out).toHaveLength(1);
+        return expectValid(out[0]).lease;
+      };
+      const held = (ttl_ms: number, sessionId = SESSION) => ({ id: `wakeup:${sessionId}`, kind: "task", op: "acquire", ttl_ms });
+      expect(lease("a", 600)).toEqual(held(600_000));
+      clock += 60_000;
+      // A shorter wake does not shorten the cover, and another session has its own.
+      expect(lease("b", 60)).toEqual(held(540_000));
+      expect(lease("c", 60, "other")).toEqual(held(60_000, "other"));
+      expect(lease("d", 1200)).toEqual(held(1_200_000));
+      clock += 1_200_001;
+      expect(lease("e", 0)).toEqual(held(1));
+      expect(lease("f", 0.0005)).toEqual(held(1));
+      expect(lease("g", 3600)).toEqual(held(3_600_000));
+      // A clock set back must not push the ttl past the lease maximum, which would end the proxy.
+      clock -= 60_000;
+      expect(lease("h", 5)).toEqual(held(3_600_000));
+    });
+
+    it("releases the lease when the loop stops, and only if one is held", () => {
+      const stop = (id: string) => interpret(call(id, "ScheduleWakeup", { stop: true }));
+      expect(stop("s0")).toEqual([]);
+      only(call("a", "ScheduleWakeup", { delaySeconds: 600 }));
+      expect(interpret(frame({ sessionUpdate: "tool_call_update", toolCallId: "s1", title: "ScheduleWakeup", status: "failed", rawInput: { stop: true } }))).toEqual([]);
+      only(call("b", "ScheduleWakeup", { delaySeconds: 60 }));
+      const [released, ...rest] = stop("s1");
+      expect(rest).toEqual([]);
+      expect(expectValid(released).lease).toEqual({ id: `wakeup:${SESSION}`, kind: "task", op: "release" });
+      expect(stop("s2")).toEqual([]);
+      expect(only(call("c", "ScheduleWakeup", { delaySeconds: 60 })).aoe.lease?.ttl_ms).toBe(60_000);
+    });
+
+    it("releases the lease as soon as a prompt opens or ends", () => {
+      const sent: Emission[] = [];
+      const live = new Tracker({ files, emit: (e) => sent.push(e) });
+      const window = new LoadWindow();
+      interpret = createClaudeLifecycle(live, () => NOW, window);
+      const prompt = (id: number, sessionId = SESSION) => window.onClientLine(JSON.stringify({ jsonrpc: "2.0", id, method: "session/prompt", params: { sessionId, prompt: [] } }));
+      const answer = (id: number) => {
+        const value = { jsonrpc: "2.0", id, result: { stopReason: "end_turn" } };
+        expect(interpret({ value, raw: Buffer.from(JSON.stringify(value)) })).toEqual([]);
+      };
+      const wake = (id: string, ttl_ms: number, delaySeconds = 600) => expect(only(call(id, "ScheduleWakeup", { delaySeconds })).aoe.lease).toEqual({ id: `wakeup:${SESSION}`, kind: "task", op: "acquire", ttl_ms });
+      const released = () => sent.splice(0).map((e) => {
+        // Core starts a turn on a plain update that arrives after the prompt has ended.
+        expect(e.update.sessionUpdate).toBe("agent_message_chunk");
+        expect(e.aoe.ephemeral).toBe(true);
+        return expectValid(e).lease;
+      });
+      const release = { id: `wakeup:${SESSION}`, kind: "task", op: "release" };
+
+      // Set in a prompt: held until that prompt ends, with core's 30 minutes after the wake time.
+      prompt(1);
+      wake("a0", 3_600_000, 3000);
+      expect(interpret(call("s", "ScheduleWakeup", { stop: true }))).toHaveLength(1);
+      wake("a", 2_400_000);
+      answer(99);
+      expect(released()).toEqual([]);
+      answer(1);
+      expect(released()).toEqual([release]);
+
+      // Set in a turn nobody prompted: held until the session's next prompt opens, with no agent frame needed.
+      wake("b", 600_000);
+      answer(98);
+      prompt(2, "other");
+      expect(released()).toEqual([]);
+      prompt(3);
+      expect(released()).toEqual([release]);
+      answer(3);
+      expect(released()).toEqual([]);
+      live.dispose();
+    });
+
+    it("renews the lease of a wake in an open prompt that needs more than an hour", () => {
+      vi.setSystemTime(NOW);
+      const sent: Emission[] = [];
+      const live = new Tracker({ files, emit: (e) => sent.push(e) });
+      const window = new LoadWindow();
+      interpret = createClaudeLifecycle(live, Date.now, window);
+      const prompt = (id: number) => window.onClientLine(JSON.stringify({ jsonrpc: "2.0", id, method: "session/prompt", params: { sessionId: SESSION, prompt: [] } }));
+      const acquired = { id: `wakeup:${SESSION}`, kind: "task", op: "acquire", ttl_ms: 3_600_000 };
+      prompt(1);
+      expect(only(call("a", "ScheduleWakeup", { delaySeconds: 3600 })).aoe.lease).toEqual(acquired);
+      vi.advanceTimersByTime(1_799_999);
+      expect(sent).toEqual([]);
+      vi.advanceTimersByTime(1);
+      expect(sent.splice(0).map((e) => expectValid(e))).toMatchObject([{ ephemeral: true, lease: acquired }]);
+      vi.advanceTimersByTime(7_200_000);
+      expect(sent).toEqual([]);
+
+      // A lease that was released is not taken again.
+      only(call("b", "ScheduleWakeup", { delaySeconds: 3600 }));
+      only(call("c", "ScheduleWakeup", { delaySeconds: 3600 }));
+      vi.advanceTimersByTime(1_800_000);
+      expect(sent.splice(0)).toHaveLength(1);
+      only(call("d", "ScheduleWakeup", { delaySeconds: 3600 }));
+      prompt(2);
+      expect(sent.splice(0).map((e) => expectValid(e).lease)).toMatchObject([{ op: "release" }]);
+      vi.advanceTimersByTime(7_200_000);
+      expect(sent).toEqual([]);
+      live.dispose();
+    });
+
+    it("drops a failed call's wake from the lease", () => {
+      const failed = (id: string, extra = {}) => interpret(frame({ sessionUpdate: "tool_call_update", toolCallId: id, status: "failed", ...extra }));
+      only(call("a", "ScheduleWakeup", { delaySeconds: 600 }));
+      only(call("b", "ScheduleWakeup", { delaySeconds: 60 }));
+      expect(failed("other")).toEqual([]);
+      expect(failed("a").map((e) => expectValid(e).lease)).toEqual([{ id: `wakeup:${SESSION}`, kind: "task", op: "acquire", ttl_ms: 60_000 }]);
+      expect(failed("b").map((e) => expectValid(e).lease)).toEqual([{ id: `wakeup:${SESSION}`, kind: "task", op: "release" }]);
+      expect(failed("b")).toEqual([]);
+      expect(failed("c", { title: "ScheduleWakeup", rawInput: { delaySeconds: 60 } })).toEqual([]);
+    });
+
+    it("cuts a longer delay to an hour (core: a_wakeup_delay_is_cut_to_an_hour)", () => {
+      for (const delaySeconds of [3601, 1e20, "7200"]) {
+        const e = only(call(`t${delaySeconds}`, "ScheduleWakeup", { delaySeconds }));
+        expect(e.aoe.wakeup?.at).toBe("2026-12-19T11:00:00.000Z");
+        expect(e.aoe.lease?.ttl_ms).toBe(3_600_000);
+      }
     });
 
     it("rejects a long malformed delay in linear time and still accepts every numeric form", () => {

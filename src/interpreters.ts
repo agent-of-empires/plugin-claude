@@ -2,7 +2,7 @@ import { claudeStoreRoot, hostFileSource, sandboxFileSource } from "./interprete
 import { createClaudeLifecycle } from "./interpreters/claude-lifecycle.js";
 import { createClaudeToolCalls } from "./interpreters/claude-tool-calls.js";
 import { LoadWindow, sniffLines } from "./interpreters/load-window.js";
-import { createRateLimit } from "./interpreters/rate-limit.js";
+import { createRateLimit, TurnLimits } from "./interpreters/rate-limit.js";
 import { createTurnError } from "./interpreters/turn-error.js";
 import { claudeStoreFromArgs } from "./interpreters/sandbox-env.js";
 import { Tracker, type TrackerOptions } from "./interpreters/tracker.js";
@@ -54,10 +54,11 @@ export function buildInterpreters(
   const loadWindow = new LoadWindow();
   const sniff = sniffLines((line) => loadWindow.onClientLine(line));
   process.stdin.on("data", sniff);
+  const limits = new TurnLimits(loadWindow);
   return {
     // The lifecycle interpreter runs first: it feeds the load window every agent frame.
-    interpreters: [createClaudeLifecycle(tracker, Date.now, loadWindow), createRateLimit(loadWindow), createClaudeToolCalls(loadWindow)],
-    promptErrorInterpreters: [createTurnError()],
+    interpreters: [createClaudeLifecycle(tracker, Date.now, loadWindow), createRateLimit(limits), createClaudeToolCalls(loadWindow)],
+    promptErrorInterpreters: [createTurnError(limits)],
     handles: [...HANDLES],
     dispose() {
       // The tailers and renewal timers stop with the session.

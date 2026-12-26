@@ -45,6 +45,20 @@ describe("LoadWindow", () => {
     }
   });
 
+  it("names the open prompt of a session, which replaces an older one with no response", () => {
+    const window = new LoadWindow();
+    expect(window.openPrompt("s1")).toBeNull();
+    window.onClientLine(load(1, "s1", "session/prompt"));
+    window.onClientLine(load("1", "s1", "session/prompt"));
+    window.onClientLine(load(2, "s2", "session/prompt"));
+    expect(window.openPrompt("s1")).toBe('"1"');
+    window.onAgentFrame({ jsonrpc: "2.0", id: 1, result: {} });
+    expect(window.openPrompt("s1")).toBe('"1"');
+    window.onAgentFrame({ jsonrpc: "2.0", id: "1", error: { code: -32603, message: "limit" } });
+    expect(window.openPrompt("s1")).toBeNull();
+    expect(window.openPrompt("s2")).toBe("2");
+  });
+
   it("ignores other methods, mentions of session/load, and malformed lines", () => {
     const window = new LoadWindow();
     for (const line of [
@@ -78,16 +92,21 @@ describe("sniffLines", () => {
     expect(collect([Buffer.from('{"c"'), Buffer.from(":3}\n")])).toEqual(['{"c":3}']);
   });
 
-  it("skips a line that is too long, and reads the next", () => {
+  it("reads a line of any size", () => {
     const huge = Buffer.alloc(2 * 1024 * 1024, 0x61);
-    expect(collect([huge.subarray(0, 1024 * 1024), huge.subarray(1024 * 1024), Buffer.from("\nnext\n")])).toEqual(["next"]);
+    expect(collect([huge.subarray(0, 1024 * 1024), huge.subarray(1024 * 1024), Buffer.from("\nnext\n")])).toEqual([huge.toString(), "next"]);
   });
 
-  it("applies the size limit whichever chunk holds the newline", () => {
-    const body = Buffer.alloc(1024 * 1024, 0x61);
-    expect(collect([body, Buffer.from("a\nnext\n")])).toEqual(["next"]);
-    expect(collect([Buffer.concat([body, Buffer.from("a")]), Buffer.from("\nnext\n")])).toEqual(["next"]);
-    expect(collect([body, Buffer.from("\nnext\n")])).toEqual([body.toString(), "next"]);
+  it("tells a large prompt from a large steering message", () => {
+    const window = new LoadWindow();
+    const push = sniffLines((l) => window.onClientLine(l));
+    const large = (id: number, method: string) => push(Buffer.from(JSON.stringify({ jsonrpc: "2.0", id, method, params: { prompt: [{ type: "image", data: "a".repeat(1_100_000) }], sessionId: "s1" } }) + "\n"));
+    large(1, "_session/steering");
+    expect(window.openPrompt("s1")).toBeNull();
+    large(2, "session/prompt");
+    expect(window.openPrompt("s1")).toBe("2");
+    window.onAgentFrame({ jsonrpc: "2.0", id: 2, result: { stopReason: "end_turn" } });
+    expect(window.openPrompt("s1")).toBeNull();
   });
 
   it("finds a session/load fed in small pieces and with the window state", () => {

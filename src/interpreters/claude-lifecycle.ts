@@ -4,7 +4,7 @@
 //   Bash with toolResponse.backgroundTaskId     -> background_task started + monitor
 //   Workflow with status "async_launched"       -> background_task + workflow_run started
 //   TaskStop "Successfully stopped task ..."    -> background_task ended (stopped)
-//   ScheduleWakeup with rawInput.delaySeconds   -> wakeup
+//   ScheduleWakeup with rawInput.delaySeconds   -> wakeup + a lease
 //   Monitor with rawInput.description/.command  -> monitor
 //
 // Every emission rides on a `tool_call_update` of the same tool call with no other
@@ -12,8 +12,8 @@
 // frame reaches the reducer as an empty update. The ends of tasks come from the
 // transcript, see `task-transcript.ts`.
 
-import { isObject } from "../proxy-sdk/envelope.js";
-import type { AoePrimitives, Emission, Frame, Interpreter } from "../proxy-sdk/index.js";
+import { isObject, LEASE_TTL_MAX_MS } from "../proxy-sdk/envelope.js";
+import type { AoePrimitives, Emission, Frame, Interpreter, LeaseOp } from "../proxy-sdk/index.js";
 import type { LoadWindow } from "./load-window.js";
 import { carrier, type Tracker } from "./tracker.js";
 
@@ -30,15 +30,18 @@ function remember<V>(map: Map<string, V>, key: string, value: V): void {
 
 const text = (value: unknown): string | null => (typeof value === "string" && value.trim() !== "" ? value : null);
 
-const MAX_WAKE_MS = Date.UTC(9999, 11, 31, 23, 59, 59, 999);
+/** Claude cuts a longer delay to this, and so does core. */
+const MAX_DELAY_SECS = 3600;
+/** Core's grace after a wake time while the prompt is still open (`OFF_PROTOCOL_WORK_GRACE_FLOOR`). */
+const PROMPT_GRACE_MS = 30 * 60_000;
 
 const NUMERIC = /^[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?$/;
 
-/** `delaySeconds` as a finite, non-negative number of seconds: a number or a numeric string. */
+/** `delaySeconds` as a finite, non-negative number of seconds, at most an hour: a number or a numeric string. */
 function delaySeconds(raw: Record<string, unknown>): number | null {
   const value = raw.delaySeconds;
   const secs = typeof value === "number" ? value : typeof value === "string" && NUMERIC.test(value) ? Number(value) : NaN;
-  return Number.isFinite(secs) && secs >= 0 ? secs : null;
+  return Number.isFinite(secs) && secs >= 0 ? Math.min(secs, MAX_DELAY_SECS) : null;
 }
 
 /**
@@ -54,11 +57,55 @@ function metadataOnly(update: Record<string, unknown>): boolean {
  * Side effect: a launch calls `tracker.open`, which starts the tailers that end
  * the task and renews its lease. `now` is the clock, in epoch milliseconds.
  * While `loadWindow` says a session is loading, its frames are a replay of old
- * tool calls: they emit nothing and open no task (core drops them too).
+ * tool calls: they emit nothing and open no task (core drops them too). When a prompt
+ * opens or ends there, the session's wakeup lease is released through `tracker.send`.
  */
 export function createClaudeLifecycle(tracker: Tracker, now: () => number = Date.now, loadWindow?: LoadWindow): Interpreter {
   const titles = new Map<string, string>();
   const armed = new Map<string, true>();
+  /** Each session's pending wake times by tool call. Core arms no watchdog for a claimed wakeup, so a lease covers them. */
+  const wakes = new Map<string, Map<string, number>>();
+  /** Each session's timer that renews its lease. */
+  const renewals = new Map<string, ReturnType<typeof setTimeout>>();
+
+  /** The session's lease until its latest pending wake (plus the grace), which expires on its own, or its release when none is left. */
+  const cover = (sessionId: string, pending: Map<string, number>): LeaseOp => {
+    clearTimeout(renewals.get(sessionId));
+    renewals.delete(sessionId);
+    // Core keys leases by id alone, across sessions.
+    const lease = { id: `wakeup:${sessionId}`, kind: "task" } as const;
+    const grace = loadWindow?.openPrompt(sessionId) != null ? PROMPT_GRACE_MS : 0;
+    const left = Math.max(...pending.values()) + grace - now();
+    if (left < 0) {
+      wakes.delete(sessionId);
+      return { ...lease, op: "release" };
+    }
+    if (left > LEASE_TTL_MAX_MS) {
+      // One lease lasts an hour at most, so it is renewed once the rest fits in one.
+      const timer = setTimeout(() => tracker.send(leaseFrame(sessionId, pending)), Math.min(left - LEASE_TTL_MAX_MS, PROMPT_GRACE_MS));
+      timer.unref();
+      renewals.set(sessionId, timer);
+    }
+    return { ...lease, op: "acquire", ttl_ms: Math.min(Math.max(1, Math.ceil(left)), LEASE_TTL_MAX_MS) };
+  };
+
+  /** A lease with no wakeup. Core would read a plain update after a turn has ended as the start of a new one, and skips an ephemeral one. */
+  const leaseFrame = (sessionId: string, pending: Map<string, number>): Emission => ({
+    sessionId,
+    update: { sessionUpdate: "agent_message_chunk", content: { type: "text", text: "" } },
+    aoe: { ephemeral: true, lease: cover(sessionId, pending) },
+  });
+
+  // Core covered a wake only within the turn that set it: the next prompt dropped it. A lease kept
+  // past that would hide a hung prompt and hold open later turns that nobody prompted. The release
+  // does not wait for an agent frame, since a hung prompt sends none.
+  if (loadWindow) {
+    loadWindow.onPromptChange = (sessionId) => {
+      if (wakes.has(sessionId)) {
+        tracker.send(leaseFrame(sessionId, new Map()));
+      }
+    };
+  }
 
   return (frame: Frame): Emission[] => {
     const { value } = frame;
@@ -85,20 +132,33 @@ export function createClaudeLifecycle(tracker: Tracker, now: () => number = Date
     if (title) {
       remember(titles, toolCallId, title);
     }
+    if (update.status === "failed") {
+      const pending = wakes.get(sessionId);
+      if (pending?.delete(toolCallId)) {
+        return [leaseFrame(sessionId, pending)];
+      }
+    }
     const raw = update.rawInput;
     if (isObject(raw)) {
       // A wake tool's args can arrive on the tool call or on a later, untitled update.
       const tool = title ?? titles.get(toolCallId);
       const mark = `${tool}:${toolCallId}`;
-      if (tool === "ScheduleWakeup" && !armed.has(mark)) {
+      if (tool === "ScheduleWakeup" && raw.stop === true && update.status !== "failed") {
+        // Ends the loop: Claude cancels its pending wakes.
+        return wakes.has(sessionId) ? [leaseFrame(sessionId, new Map())] : [];
+      }
+      if (tool === "ScheduleWakeup" && !armed.has(mark) && update.status !== "failed") {
         const secs = delaySeconds(raw);
         if (secs !== null) {
           const at = now() + secs * 1000;
-          // RFC 3339 has four-digit years; core refuses a wake time it cannot represent.
-          if (at <= MAX_WAKE_MS) {
-            remember(armed, mark, true);
-            return out({ wakeup: { at: new Date(at).toISOString(), reason: typeof raw.reason === "string" ? raw.reason : null } });
-          }
+          const pending = wakes.get(sessionId) ?? new Map<string, number>();
+          remember(armed, mark, true);
+          remember(pending, toolCallId, at);
+          remember(wakes, sessionId, pending);
+          return out({
+            wakeup: { at: new Date(at).toISOString(), reason: typeof raw.reason === "string" ? raw.reason : null },
+            lease: cover(sessionId, pending),
+          });
         }
       } else if (tool === "Monitor" && !armed.has(mark)) {
         // The adapter's initial tool call carries empty args, which must not arm it.

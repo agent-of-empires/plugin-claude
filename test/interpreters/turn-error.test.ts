@@ -2,6 +2,8 @@
 // `classify_rate_limit_error_cases`) and notifications.rs (`a_turn_error_decides_auth_and_limits`,
 // `a_sign_in_failure_is_not_reported_as_a_limit`).
 import { describe, expect, it } from "vitest";
+import { LoadWindow } from "../../src/interpreters/load-window";
+import { createRateLimit, TurnLimits } from "../../src/interpreters/rate-limit";
 import { createTurnError, turnErrorOf } from "../../src/interpreters/turn-error";
 import { expectValid } from "./fakes";
 
@@ -71,5 +73,65 @@ describe("turn_error interpreter", () => {
     expect(out[0].update).toEqual({ sessionUpdate: "agent_message_chunk", content: { type: "text", text: "" } });
     expect(expectValid(out[0])).toMatchObject({ v: 4, ephemeral: true, turn_error: { kind: "rate_limit", message: "You've hit your limit" } });
     expect(createTurnError()({ sessionId: "s1", error: err("Internal error") })).toEqual([]);
+  });
+
+  describe("the reset time", () => {
+    const NOW = Date.parse("2026-11-16T10:00:00Z");
+    const PROSE = "You've hit your 5-hour limit · resets 1pm (UTC)";
+    const setup = () => {
+      const window = new LoadWindow();
+      const limits = new TurnLimits(window, () => NOW);
+      const fail = createTurnError(limits);
+      const report = createRateLimit(limits);
+      return {
+        prompt: (id: number) => window.onClientLine(JSON.stringify({ jsonrpc: "2.0", id, method: "session/prompt", params: { sessionId: "s1" } })),
+        report: (info: Record<string, unknown>) => {
+          const value = { jsonrpc: "2.0", method: "session/update", params: { sessionId: "s1", update: { sessionUpdate: "usage_update", used: 1, size: 2, cost: { amount: 1 }, _meta: { "_claude/rateLimit": info } } } };
+          report({ value, raw: Buffer.from(JSON.stringify(value)) });
+        },
+        fail: (message: string, errorKind = "rate_limit") => {
+          const out = fail({ sessionId: "s1", error: err(message, { errorKind }) });
+          expect(out).toHaveLength(1);
+          return expectValid(out[0]);
+        },
+      };
+    };
+
+    it("rides on the same frame as the error, read from its prose", () => {
+      const { fail } = setup();
+      expect(fail(PROSE)).toMatchObject({ ephemeral: true, turn_error: { kind: "rate_limit", message: PROSE }, rate_limit: { status: "rejected", resets_at: "2026-11-16T13:00:00.000Z", window: "five_hour" } });
+      expect(createTurnError(new TurnLimits(undefined, () => NOW))({ sessionId: "s1", error: err(`${PROSE}: {"errorKind":"rate_limit"}`) })[0].aoe.rate_limit?.window).toBe("five_hour");
+    });
+
+    it("comes from the error's own quota report before its prose", () => {
+      const reset = (rateLimit: unknown, message = PROSE) =>
+        createTurnError(new TurnLimits(undefined, () => NOW))({ sessionId: "s1", error: err(message, { errorKind: "rate_limit", rateLimit }) }).map((e) => (expectValid(e).rate_limit as { resets_at: string } | undefined)?.resets_at)[0];
+      const resetsAt = NOW / 1000 + 7200;
+      expect(reset({ status: "rejected", rateLimitType: "five_hour", resetsAt }, "You've hit your limit")).toBe("2026-11-16T12:00:00.000Z");
+      expect(reset({ status: "rejected", resetsAt })).toBe("2026-11-16T12:00:00.000Z");
+      // One that names no closed window leaves the prose to read.
+      for (const report of [{ status: "allowed", resetsAt }, { status: "rejected" }, { status: "rejected", resetsAt: 1 }, { status: "rejected", resetsAt, overageStatus: "allowed" }, "x"]) {
+        expect(reset(report), JSON.stringify(report)).toBe("2026-11-16T13:00:00.000Z");
+      }
+    });
+
+    it("is left out for another kind, and for prose that names none", () => {
+      const { fail } = setup();
+      expect(fail(PROSE, "billing_error")).not.toHaveProperty("rate_limit");
+      expect(fail(PROSE, "overloaded")).not.toHaveProperty("rate_limit");
+      expect(fail("You've hit your limit")).not.toHaveProperty("rate_limit");
+    });
+
+    it("is left out when Claude reported a closed window in the same turn", () => {
+      const { prompt, report, fail } = setup();
+      prompt(1);
+      report({ status: "rejected", rateLimitType: "seven_day", resetsAt: NOW / 1000 + 60 });
+      expect(fail(PROSE)).not.toHaveProperty("rate_limit");
+      // Core drops the windows at each prompt.
+      prompt(2);
+      expect(fail(PROSE)).toHaveProperty("rate_limit");
+      report({ status: "rejected", rateLimitType: "seven_day", resetsAt: NOW / 1000 - 60 });
+      expect(fail(PROSE)).toHaveProperty("rate_limit");
+    });
   });
 });

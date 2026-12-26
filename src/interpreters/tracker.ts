@@ -190,7 +190,7 @@ export class Tracker {
   }
 
   /** Timers and tailers have no caller to throw to, and an emit after the run ended is ignored. */
-  private send(emission: Emission | null): void {
+  send(emission: Emission | null): void {
     if (!emission) {
       return;
     }
