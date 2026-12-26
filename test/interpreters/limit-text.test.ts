@@ -26,6 +26,9 @@ describe("isLimitNotice", () => {
     ["You've hit your limit · resets 3pm\n\nThen the build passed.", false],
     [`You've hit your limit · ${"x".repeat(200)}`, false],
     ["", false],
+    ["You've hit your limit · resets 3pm (Europe/Berlin) and then the build passed.", false],
+    ["You've hit your limit · resets 3pm (Europe/Berlin).", true],
+    ["You've hit your limit · resets 3pm (Europe/Berlin) · out of usage credits", true],
   ])("%j: %s", (text, want) => {
     expect(isLimitNotice(text)).toBe(want);
   });

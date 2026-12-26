@@ -34,7 +34,15 @@ export function isLimitNotice(text: string): boolean {
     return false;
   }
   const clause = line.toLowerCase().replaceAll("\u2019", "'").split(/[·∙|]/, 1)[0].trim();
-  return NOTICE.test(clause);
+  return NOTICE.test(clause) && !proseAfterReset(line);
+}
+
+/** Whether words follow the reset's zone without a separator: core reads past them, but the line is then more than a notice. */
+function proseAfterReset(line: string): boolean {
+  const at = line.lastIndexOf("resets ");
+  const rest = at < 0 ? "" : line.slice(at + "resets ".length);
+  const match = RESET.exec(rest);
+  return match !== null && !/^\s*\.?\s*(?:[·∙|]|$)/.test(rest.slice(match[0].length));
 }
 
 /** Claude's `rateLimitType` for the window the prose names. It has none for a daily, monthly or plain usage limit. */
