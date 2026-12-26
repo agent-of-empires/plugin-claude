@@ -1,4 +1,4 @@
-import { readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { PassThrough, Writable } from "node:stream";
 import { describe, expect, it } from "vitest";
@@ -32,12 +32,18 @@ describe("backpressure", () => {
       output: sink,
     });
     const done = proxy.run();
-    await new Promise((r) => setTimeout(r, 400));
-    const stalled = Number(readFileSync(progress, "utf8"));
+    // Adapter startup time varies, and a read during its rewrite of the file sees "" (0),
+    // so wait for the stall itself: progress above 0 that holds for 200 ms.
+    let stalled = 0;
+    let previous = -1;
+    for (let i = 0; i < 100 && (stalled === 0 || stalled !== previous); i += 1) {
+      previous = stalled;
+      await new Promise((r) => setTimeout(r, 200));
+      stalled = existsSync(progress) ? Number(readFileSync(progress, "utf8")) : 0;
+    }
     expect(stalled).toBeGreaterThan(0);
+    expect(stalled).toBe(previous);
     expect(stalled).toBeLessThan(TOTAL / 2);
-    await new Promise((r) => setTimeout(r, 200));
-    expect(Number(readFileSync(progress, "utf8"))).toBe(stalled);
 
     open = true;
     held.splice(0).forEach((cb) => cb());

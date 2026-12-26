@@ -123,7 +123,10 @@ export interface Frame {
   raw: Buffer;
 }
 
-/** Sync and pure: emissions are queued after the source frame, in registration order. */
+/**
+ * Sync and pure: emissions are queued after the source frame, in registration order. Runs on every
+ * parsed adapter line except a `session/update` the SDK does not count (see the README).
+ */
 export type Interpreter = (frame: Frame) => Emission[];
 
 /** An adapter's JSON-RPC error response to a client `session/prompt`. */

@@ -116,8 +116,7 @@ export function createClaudeToolCalls(loadWindow?: LoadWindow): Interpreter {
   return (frame: Frame): Emission[] => {
     const { value } = frame;
     loadWindow?.onAgentFrame(value);
-    // A frame with an id is a request, not a notification: the SDK does not count it, so nothing may anchor to it.
-    if (value.id != null || value.method !== "session/update" || !isObject(value.params)) {
+    if (value.method !== "session/update" || !isObject(value.params)) {
       return [];
     }
     const sessionId = text(value.params.sessionId);
