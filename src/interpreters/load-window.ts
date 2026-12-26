@@ -16,6 +16,8 @@ export class LoadWindow {
   private readonly pending = new Map<string, string>();
   /** The same for each `session/prompt`. */
   private readonly prompts = new Map<string, string>();
+  /** Prompts with no response when a later one of their session opened. */
+  private readonly replaced = new Set<string>();
   /** Called with the session when one of its prompts opens or ends. */
   onPromptChange: (sessionId: string) => void = () => undefined;
   /** How many times each session's prompts have opened or ended. */
@@ -51,6 +53,7 @@ export class LoadWindow {
         for (const [older, prompted] of this.prompts) {
           if (prompted === sessionId) {
             this.prompts.delete(older);
+            this.replaced.add(older);
           }
         }
         this.prompts.set(JSON.stringify(id), sessionId);
@@ -70,6 +73,11 @@ export class LoadWindow {
         this.changed(prompted);
       }
     }
+  }
+
+  /** Whether a later prompt of its session opened before this one was answered. */
+  wasReplaced(requestId: string | number): boolean {
+    return this.replaced.has(JSON.stringify(requestId));
   }
 
   isLoading(sessionId: string): boolean {

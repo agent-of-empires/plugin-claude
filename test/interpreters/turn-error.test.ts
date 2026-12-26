@@ -61,18 +61,18 @@ describe("turn_error interpreter", () => {
       const flat = err(`boom: {"errorKind":"${errorKind}"}`);
       for (const error of [direct, flat]) {
         expect(turnErrorOf(error), errorKind).toBeNull();
-        expect(createTurnError()({ sessionId: "s1", error }), errorKind).toEqual([]);
+        expect(createTurnError()({ sessionId: "s1", requestId: 1, error }), errorKind).toEqual([]);
       }
     }
   });
 
   it("emits an ephemeral frame for the prompt's session", () => {
-    const out = createTurnError()({ sessionId: "s1", error: err("You've hit your limit", { errorKind: "rate_limit" }) });
+    const out = createTurnError()({ sessionId: "s1", requestId: 1, error: err("You've hit your limit", { errorKind: "rate_limit" }) });
     expect(out).toHaveLength(1);
     expect(out[0].sessionId).toBe("s1");
     expect(out[0].update).toEqual({ sessionUpdate: "agent_message_chunk", content: { type: "text", text: "" } });
     expect(expectValid(out[0])).toMatchObject({ v: 4, ephemeral: true, turn_error: { kind: "rate_limit", message: "You've hit your limit" } });
-    expect(createTurnError()({ sessionId: "s1", error: err("Internal error") })).toEqual([]);
+    expect(createTurnError()({ sessionId: "s1", requestId: 1, error: err("Internal error") })).toEqual([]);
   });
 
   describe("the reset time", () => {
@@ -90,7 +90,7 @@ describe("turn_error interpreter", () => {
           report({ value, raw: Buffer.from(JSON.stringify(value)) });
         },
         fail: (message: string, errorKind = "rate_limit") => {
-          const out = fail({ sessionId: "s1", error: err(message, { errorKind }) });
+          const out = fail({ sessionId: "s1", requestId: 1, error: err(message, { errorKind }) });
           expect(out).toHaveLength(1);
           return expectValid(out[0]);
         },
@@ -100,12 +100,12 @@ describe("turn_error interpreter", () => {
     it("rides on the same frame as the error, read from its prose", () => {
       const { fail } = setup();
       expect(fail(PROSE)).toMatchObject({ ephemeral: true, turn_error: { kind: "rate_limit", message: PROSE }, rate_limit: { status: "rejected", resets_at: "2026-11-16T13:00:00.000Z", window: "five_hour" } });
-      expect(createTurnError(new TurnLimits(undefined, () => NOW))({ sessionId: "s1", error: err(`${PROSE}: {"errorKind":"rate_limit"}`) })[0].aoe.rate_limit?.window).toBe("five_hour");
+      expect(createTurnError(new TurnLimits(undefined, () => NOW))({ sessionId: "s1", requestId: 1, error: err(`${PROSE}: {"errorKind":"rate_limit"}`) })[0].aoe.rate_limit?.window).toBe("five_hour");
     });
 
     it("comes from the error's own quota report before its prose", () => {
       const reset = (rateLimit: unknown, message = PROSE) =>
-        createTurnError(new TurnLimits(undefined, () => NOW))({ sessionId: "s1", error: err(message, { errorKind: "rate_limit", rateLimit }) }).map((e) => (expectValid(e).rate_limit as { resets_at: string } | undefined)?.resets_at)[0];
+        createTurnError(new TurnLimits(undefined, () => NOW))({ sessionId: "s1", requestId: 1, error: err(message, { errorKind: "rate_limit", rateLimit }) }).map((e) => (expectValid(e).rate_limit as { resets_at: string } | undefined)?.resets_at)[0];
       const resetsAt = NOW / 1000 + 7200;
       expect(reset({ status: "rejected", rateLimitType: "five_hour", resetsAt }, "You've hit your limit")).toBe("2026-11-16T12:00:00.000Z");
       expect(reset({ status: "rejected", resetsAt })).toBe("2026-11-16T12:00:00.000Z");
@@ -133,5 +133,20 @@ describe("turn_error interpreter", () => {
       report({ status: "rejected", rateLimitType: "seven_day", resetsAt: NOW / 1000 - 60 });
       expect(fail(PROSE)).toHaveProperty("rate_limit");
     });
+  });
+});
+
+describe("the error of a replaced prompt", () => {
+  it("keeps its turn_error and sends no quota window", () => {
+    const window = new LoadWindow();
+    const fail = createTurnError(new TurnLimits(window, () => Date.parse("2026-11-16T10:00:00Z")));
+    const prompt = (id: number) => window.onClientLine(JSON.stringify({ jsonrpc: "2.0", id, method: "session/prompt", params: { sessionId: "s1", prompt: [] } }));
+    const error = err("You've hit your 5-hour limit · resets 1pm (UTC)", { errorKind: "rate_limit" });
+    const sent = (requestId: number) => expectValid(fail({ sessionId: "s1", requestId, error })[0]);
+    prompt(1);
+    prompt(2);
+    expect(sent(1)).toMatchObject({ turn_error: { kind: "rate_limit" } });
+    expect(sent(1)).not.toHaveProperty("rate_limit");
+    expect(sent(2)).toHaveProperty("rate_limit");
   });
 });

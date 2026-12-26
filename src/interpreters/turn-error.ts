@@ -79,12 +79,14 @@ function windowOf(error: Record<string, unknown>, message: string, now: number):
 }
 
 export function createTurnError(limits: TurnLimits = new TurnLimits()): PromptErrorInterpreter {
-  return ({ sessionId, error }: PromptFailure): Emission[] => {
+  return ({ sessionId, requestId, error }: PromptFailure): Emission[] => {
     const turnError = turnErrorOf(error);
     if (!turnError) {
       return [];
     }
-    const window = turnError.kind === "rate_limit" && !limits.reported(sessionId) ? windowOf(error, turnError.message ?? "", limits.now()) : null;
+    // A replaced prompt's late error says nothing about the quota of the prompt that runs now.
+    const current = !limits.loadWindow?.wasReplaced(requestId);
+    const window = turnError.kind === "rate_limit" && current && !limits.reported(sessionId) ? windowOf(error, turnError.message ?? "", limits.now()) : null;
     return [
       {
         sessionId,

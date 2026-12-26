@@ -130,6 +130,8 @@ export type Interpreter = (frame: Frame) => Emission[];
 export interface PromptFailure {
   /** The `sessionId` of the prompt request. */
   sessionId: string;
+  /** The JSON-RPC id of the prompt request. */
+  requestId: string | number;
   /** The response's `error` object. */
   error: Record<string, unknown>;
 }
