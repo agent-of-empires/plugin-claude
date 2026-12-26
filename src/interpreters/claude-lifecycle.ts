@@ -32,6 +32,8 @@ const text = (value: unknown): string | null => (typeof value === "string" && va
 
 /** Claude cuts a longer delay to this, and so does core. */
 const MAX_DELAY_SECS = 3600;
+/** Core's grace after a wake time while the prompt is still open (`OFF_PROTOCOL_WORK_GRACE_FLOOR`). */
+const PROMPT_GRACE_MS = 30 * 60_000;
 
 const NUMERIC = /^[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?$/;
 
@@ -64,11 +66,13 @@ export function createClaudeLifecycle(tracker: Tracker, now: () => number = Date
   /** Each session's pending wake times by tool call. Core arms no watchdog for a claimed wakeup, so a lease covers them. */
   const wakes = new Map<string, Map<string, number>>();
 
-  /** The session's lease until its latest pending wake, which expires on its own, or its release when none is left. */
+  /** The session's lease until its latest pending wake (plus the grace), which expires on its own, or its release when none is left. */
   const cover = (sessionId: string, pending: Map<string, number>): LeaseOp => {
     // Core keys leases by id alone, across sessions.
     const lease = { id: `wakeup:${sessionId}`, kind: "task" } as const;
-    const left = Math.max(...pending.values()) - now();
+    // ponytail: one lease lasts an hour at most, so a wake more than 30 minutes away gets less than the full grace; renew it if that matters.
+    const grace = loadWindow?.openPrompt(sessionId) != null ? PROMPT_GRACE_MS : 0;
+    const left = Math.max(...pending.values()) + grace - now();
     if (left < 0) {
       wakes.delete(sessionId);
       return { ...lease, op: "release" };
@@ -130,7 +134,7 @@ export function createClaudeLifecycle(tracker: Tracker, now: () => number = Date
       // A wake tool's args can arrive on the tool call or on a later, untitled update.
       const tool = title ?? titles.get(toolCallId);
       const mark = `${tool}:${toolCallId}`;
-      if (tool === "ScheduleWakeup" && raw.stop === true) {
+      if (tool === "ScheduleWakeup" && raw.stop === true && update.status !== "failed") {
         // Ends the loop: Claude cancels its pending wakes.
         return wakes.has(sessionId) ? [leaseFrame(sessionId, new Map())] : [];
       }

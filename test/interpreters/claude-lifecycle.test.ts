@@ -189,6 +189,7 @@ describe("claude lifecycle interpreter", () => {
       const stop = (id: string) => interpret(call(id, "ScheduleWakeup", { stop: true }));
       expect(stop("s0")).toEqual([]);
       only(call("a", "ScheduleWakeup", { delaySeconds: 600 }));
+      expect(interpret(frame({ sessionUpdate: "tool_call_update", toolCallId: "s1", title: "ScheduleWakeup", status: "failed", rawInput: { stop: true } }))).toEqual([]);
       only(call("b", "ScheduleWakeup", { delaySeconds: 60 }));
       const [released, ...rest] = stop("s1");
       expect(rest).toEqual([]);
@@ -207,7 +208,7 @@ describe("claude lifecycle interpreter", () => {
         const value = { jsonrpc: "2.0", id, result: { stopReason: "end_turn" } };
         expect(interpret({ value, raw: Buffer.from(JSON.stringify(value)) })).toEqual([]);
       };
-      const wake = (id: string) => expect(only(call(id, "ScheduleWakeup", { delaySeconds: 600 })).aoe.lease).toEqual({ id: `wakeup:${SESSION}`, kind: "task", op: "acquire", ttl_ms: 600_000 });
+      const wake = (id: string, ttl_ms: number, delaySeconds = 600) => expect(only(call(id, "ScheduleWakeup", { delaySeconds })).aoe.lease).toEqual({ id: `wakeup:${SESSION}`, kind: "task", op: "acquire", ttl_ms });
       const released = () => sent.splice(0).map((e) => {
         // Core starts a turn on a plain update that arrives after the prompt has ended.
         expect(e.update.sessionUpdate).toBe("agent_message_chunk");
@@ -216,16 +217,18 @@ describe("claude lifecycle interpreter", () => {
       });
       const release = { id: `wakeup:${SESSION}`, kind: "task", op: "release" };
 
-      // Set in a prompt: held until that prompt ends.
+      // Set in a prompt: held until that prompt ends, with core's 30 minutes after the wake time.
       prompt(1);
-      wake("a");
+      wake("a0", 3_600_000, 3000);
+      expect(interpret(call("s", "ScheduleWakeup", { stop: true }))).toHaveLength(1);
+      wake("a", 2_400_000);
       answer(99);
       expect(released()).toEqual([]);
       answer(1);
       expect(released()).toEqual([release]);
 
       // Set in a turn nobody prompted: held until the session's next prompt opens, with no agent frame needed.
-      wake("b");
+      wake("b", 600_000);
       answer(98);
       prompt(2, "other");
       expect(released()).toEqual([]);

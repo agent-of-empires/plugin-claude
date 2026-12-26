@@ -24,6 +24,8 @@ import type { LoadWindow } from "./load-window.js";
 const MILLIS_ABOVE = 100_000_000_000;
 const MAX_MS = Date.UTC(9999, 11, 31, 23, 59, 59, 999);
 const MAX_WINDOW_CHARS = 64;
+/** Core ends a turn nobody prompted after this long without a frame (`BETWEEN_PROMPT_STALL_GRACE`). */
+const STALL_MS = 120_000;
 
 function status(value: string): RateLimitStatus {
   return value === "rejected" ? "rejected" : value === "allowed_warning" ? "warning" : "allowed";
@@ -67,6 +69,8 @@ interface Turn {
   text: string | null;
   /** The window sent for that sentence. */
   sent: RateLimit | null;
+  /** When the last frame came. */
+  seen: number;
 }
 
 /** What each session's current turn has shown of its limits. Shared with the turn-error interpreter. */
@@ -83,7 +87,7 @@ export class TurnLimits {
     const prompt = this.loadWindow?.openPrompt(sessionId) ?? null;
     let turn = this.turns.get(sessionId);
     if (!turn || turn.prompt !== prompt) {
-      turn = { prompt, rejected: new Map(), text: prompt === null ? "" : null, sent: null };
+      turn = { prompt, rejected: new Map(), text: prompt === null ? "" : null, sent: null, seen: this.now() };
       this.turns.set(sessionId, turn);
     }
     return turn;
@@ -96,6 +100,12 @@ export class TurnLimits {
   }
 }
 
+/** The next frame starts another turn that nobody prompted. The window stays sent: core parks on it a moment later. */
+function startOver(turn: Turn): void {
+  turn.rejected.clear();
+  turn.text = "";
+}
+
 /** Takes the sentence's window back, if one was sent. */
 function takeBack(turn: Turn): RateLimit[] {
   const { sent } = turn;
@@ -104,7 +114,7 @@ function takeBack(turn: Turn): RateLimit[] {
 }
 
 /** Records a report by core's rules (`record_primitive_rate_limit`). Returns what the text window needs in turn. */
-function record(turn: Turn, report: RateLimit): RateLimit[] {
+function record(turn: Turn, report: RateLimit, now: number): RateLimit[] {
   const window = report.window ?? "";
   const rejected = report.status === "rejected" && report.overage !== "allowed";
   if (rejected && !report.resets_at) {
@@ -119,8 +129,9 @@ function record(turn: Turn, report: RateLimit): RateLimit[] {
     turn.rejected.delete(window);
     return [];
   }
-  turn.rejected.set(window, Date.parse(report.resets_at as string));
-  return takeBack(turn);
+  const reset = Date.parse(report.resets_at as string);
+  turn.rejected.set(window, reset);
+  return reset > now ? takeBack(turn) : [];
 }
 
 /** Reads one more chunk of agent text. */
@@ -132,11 +143,12 @@ function readText(turn: Turn, chunk: string, limits: TurnLimits, sessionId: stri
   if (turn.text === "" || chunk.trimStart() !== turn.text) {
     turn.text += turn.text === "" ? chunk.trimStart() : chunk;
   }
+  if (turn.text.length > NOTICE_MAX_CHARS * 4) {
+    turn.text = null;
+    return takeBack(turn);
+  }
   if (!isLimitNotice(turn.text)) {
-    // It may still be streaming in; text this long never becomes a notice.
-    if (turn.text.length > NOTICE_MAX_CHARS * 4) {
-      turn.text = null;
-    }
+    // It may still be streaming in.
     return takeBack(turn);
   }
   const limit = limits.reported(sessionId) ? null : limitFromText(turn.text, limits.now());
@@ -159,6 +171,11 @@ export function createRateLimit(limits: TurnLimits = new TurnLimits()): Interpre
       return [];
     }
     const turn = limits.turn(sessionId);
+    const now = limits.now();
+    if (turn.prompt === null && now - turn.seen >= STALL_MS) {
+      startOver(turn);
+    }
+    turn.seen = now;
     const signal = (rateLimit: RateLimit): Emission => ({
       sessionId,
       update: { sessionUpdate: "agent_message_chunk", content: { type: "text", text: "" } },
@@ -176,11 +193,9 @@ export function createRateLimit(limits: TurnLimits = new TurnLimits()): Interpre
       case "usage_update": {
         const { _meta: meta, ...body } = update;
         const rateLimit = isObject(meta) ? rateLimitOf(meta["_claude/rateLimit"]) : null;
-        const after = rateLimit ? record(turn, rateLimit) : [];
+        const after = rateLimit ? record(turn, rateLimit, now) : [];
         if (update.cost != null && turn.prompt === null) {
-          // The end of a turn nobody prompted. The window stays sent: core parks on it a moment later.
-          turn.rejected.clear();
-          turn.text = "";
+          startOver(turn);
         }
         return rateLimit ? [{ sessionId, update: body, aoe: { ephemeral: true, rate_limit: rateLimit } }, ...after.map(signal)] : [];
       }

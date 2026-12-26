@@ -85,14 +85,16 @@ describe("a limit that comes only as text", () => {
 
   const setup = () => {
     const window = new LoadWindow();
-    const interpret = createRateLimit(new TurnLimits(window, () => NOW));
+    let clock = NOW;
+    const wait = (ms: number) => (clock += ms);
+    const interpret = createRateLimit(new TurnLimits(window, () => clock));
     const sent = (...frames: Frame[]) => frames.flatMap((f) => interpret(f)).map((e) => {
         expectValid(e);
         return e.aoe.rate_limit;
       });
     const prompt = (id: number) => window.onClientLine(JSON.stringify({ jsonrpc: "2.0", id, method: "session/prompt", params: { sessionId: "s1", prompt: [] } }));
     const answer = (id: number) => window.onAgentFrame({ jsonrpc: "2.0", id, result: { stopReason: "end_turn" } });
-    return { interpret, sent, prompt, answer };
+    return { interpret, sent, prompt, answer, wait };
   };
 
   it("sends the window on an ephemeral frame, also when the sentence comes in chunks", () => {
@@ -133,6 +135,21 @@ describe("a limit that comes only as text", () => {
     }
   });
 
+  it("starts over after a turn that stalled, as core does after two minutes", () => {
+    for (const before of [text("Working."), tool]) {
+      const { sent, wait } = setup();
+      expect(sent(before)).toEqual([]);
+      wait(119_999);
+      expect(sent(text(NOTICE))).toEqual([]);
+      wait(120_000);
+      expect(sent(text(NOTICE))).toEqual([REJECTED]);
+    }
+  });
+
+  it("stops at endless white space", () => {
+    expect(setup().sent(text(NOTICE), text(" ".repeat(900)), text(" "))).toEqual([REJECTED, TAKEN_BACK]);
+  });
+
   it("sends nothing without a reset it can read", () => {
     const { sent } = setup();
     expect(sent(text("You've hit your limit"), done, text("You've hit your limit · resets 3pm"))).toEqual([]);
@@ -154,6 +171,8 @@ describe("a limit that comes only as text", () => {
     // The report replaced the text's window, so taking that back would drop the report.
     expect(setup().sent(text(NOTICE), report("rejected", "five_hour"), tool)).toEqual([REJECTED, fiveHour]);
     // One that has reset or recovered does not count.
+    expect(setup().sent(text(NOTICE), report("rejected", "seven_day", 1), tool).at(-1)).toEqual(TAKEN_BACK);
+    expect(setup().sent(text(NOTICE), report("rejected", "seven_day", 1))).toHaveLength(2);
     expect(setup().sent(report("rejected", "seven_day", 1), text(NOTICE)).at(-1)).toEqual(REJECTED);
     expect(setup().sent(report("rejected", "seven_day"), report("allowed", "seven_day"), text(NOTICE)).at(-1)).toEqual(REJECTED);
   });
