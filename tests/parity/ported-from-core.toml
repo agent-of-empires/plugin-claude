@@ -22,7 +22,8 @@
 # backends are only `omp` or `extension_sidecar`, and declaring capture makes core skip native store
 # routing (CLAUDE_CONFIG_DIR; src/session/instance/execution.rs:2330-2340 at v1.31.0), which
 # conflicts with the store test below. Fork declarations (core #5314) are still open.
-# Recovery policy (core #7480) and extension_sidecar capture (core #7480, #7481) are open.
+# The unwritten-pin downgrade (core #7480) and sidecar capture with a preassigned id (core #7481)
+# are open.
 
 [[test]]
 name = "claude_shared_project_correlation_variant1_sidecar_authoritative"
