@@ -266,6 +266,7 @@ export class Proxy {
       const onClientEnd = () => {
         const rest = clientSplitter.end();
         if (rest) {
+          this.trackRequest(rest);
           toChild(rest);
         }
         childWriter.end().catch(() => undefined);

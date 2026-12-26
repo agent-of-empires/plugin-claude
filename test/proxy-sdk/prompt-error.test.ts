@@ -50,6 +50,17 @@ describe("prompt error interpreters", () => {
     expect(seen).toEqual([{ sessionId: "s1", error: { code: -32603, message: "Internal error" } }]);
   });
 
+  it("run for a prompt the client sends as an unterminated last line", async () => {
+    const error = '{"jsonrpc":"2.0","id":3,"error":{"code":-32603,"message":"Internal error"}}';
+    const { h, seen } = run([error], [prompt(3).slice(0, -1)]);
+    expect(await h.done).toBe(0);
+    const out = h.lines();
+    expect(out).toHaveLength(2);
+    expect(JSON.parse(out[0]).params.update._meta.aoe).toMatchObject({ turn_error: { kind: "other" } });
+    expect(out[1]).toBe(error);
+    expect(seen).toEqual([{ sessionId: "s1", error: { code: -32603, message: "Internal error" } }]);
+  });
+
   it("do not run for a result, another request's error, or an id type mismatch", async () => {
     const lines = [
       '{"jsonrpc":"2.0","id":1,"result":{"stopReason":"end_turn"}}',
