@@ -57,14 +57,14 @@ drops its own tailer.
   `Bash` and `Workflow` tasks, `TaskStop`, `ScheduleWakeup` and `Monitor` become
   `_meta.aoe` lifecycle primitives, and task ends and workflow progress are read from
   Claude's transcript under `CLAUDE_CONFIG_DIR` (else `~/.claude`), or inside the
-  container for a sandbox launch. A wakeup carries a lease until the prompt that set it
-  ends or, when set in a turn nobody prompted, until its wake time (at most an hour); core
-  refuses a conversation reset while it is held. A `usage_update` that carries
-  `_claude/rateLimit` becomes `rate_limit`, and a `session/prompt` error with a known
-  `errorKind`, or a missing login, becomes a `turn_error` sent just before that error.
-  Both ride on `ephemeral` frames. A `rate_limit` error also carries its reset time, from
-  its quota report or its message. A reset time is also read from a turn nobody prompted
-  whose whole output is one limit sentence. A sentence with no time and zone parks nothing
+  container for a sandbox launch. A wakeup carries a lease until its wake time (at most an
+  hour), or until a prompt of its session opens or ends before that; core refuses a
+  conversation reset while it is held. A `usage_update` that carries `_claude/rateLimit`
+  becomes `rate_limit`, and a `session/prompt` error with a known `errorKind`, or a
+  missing login, becomes a `turn_error` sent just before that error. Both ride on
+  `ephemeral` frames. A `rate_limit` error also carries its reset time, from its quota
+  report or its message. A reset time is also read from a turn nobody prompted whose whole
+  output is one limit sentence. A sentence with no time and zone parks nothing
   (agent-of-empires#8047). The flag is off by default because core still parses Claude's
   own `_meta` on a proxied stream and would emit each of these twice. The flag goes away
   once core gates both that parsing and `spawn_task_tailer` on `is_proxied()`.

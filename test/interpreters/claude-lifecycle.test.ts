@@ -197,33 +197,43 @@ describe("claude lifecycle interpreter", () => {
       expect(only(call("c", "ScheduleWakeup", { delaySeconds: 60 })).aoe.lease?.ttl_ms).toBe(60_000);
     });
 
-    it("covers a wake set in a prompt only until the prompt ends", () => {
+    it("releases the lease as soon as a prompt opens or ends", () => {
+      const sent: Emission[] = [];
+      const live = new Tracker({ files, emit: (e) => sent.push(e) });
       const window = new LoadWindow();
-      interpret = createClaudeLifecycle(tracker, () => NOW, window);
-      const prompt = (id: number) => window.onClientLine(JSON.stringify({ jsonrpc: "2.0", id, method: "session/prompt", params: { sessionId: SESSION, prompt: [] } }));
+      interpret = createClaudeLifecycle(live, () => NOW, window);
+      const prompt = (id: number, sessionId = SESSION) => window.onClientLine(JSON.stringify({ jsonrpc: "2.0", id, method: "session/prompt", params: { sessionId, prompt: [] } }));
       const answer = (id: number) => {
         const value = { jsonrpc: "2.0", id, result: { stopReason: "end_turn" } };
-        return interpret({ value, raw: Buffer.from(JSON.stringify(value)) }).map((e) => {
-          // Core starts a turn on a plain update that arrives after the prompt has ended.
-          expect(e.update.sessionUpdate).toBe("agent_message_chunk");
-          expect(e.aoe.ephemeral).toBe(true);
-          return expectValid(e).lease;
-        });
+        expect(interpret({ value, raw: Buffer.from(JSON.stringify(value)) })).toEqual([]);
       };
-      const lease = { id: `wakeup:${SESSION}`, kind: "task" };
-      prompt(1);
-      expect(only(call("a", "ScheduleWakeup", { delaySeconds: 600 })).aoe.lease).toEqual({ ...lease, op: "acquire", ttl_ms: 600_000 });
-      expect(answer(99)).toEqual([]);
-      expect(answer(1)).toEqual([{ ...lease, op: "release" }]);
-      expect(answer(1)).toEqual([]);
+      const wake = (id: string) => expect(only(call(id, "ScheduleWakeup", { delaySeconds: 600 })).aoe.lease).toEqual({ id: `wakeup:${SESSION}`, kind: "task", op: "acquire", ttl_ms: 600_000 });
+      const released = () => sent.splice(0).map((e) => {
+        // Core starts a turn on a plain update that arrives after the prompt has ended.
+        expect(e.update.sessionUpdate).toBe("agent_message_chunk");
+        expect(e.aoe.ephemeral).toBe(true);
+        return expectValid(e).lease;
+      });
+      const release = { id: `wakeup:${SESSION}`, kind: "task", op: "release" };
 
-      // One set in a turn nobody prompted stays covered through a later prompt.
-      only(call("b", "ScheduleWakeup", { delaySeconds: 60 }));
-      prompt(2);
-      expect(only(call("c", "ScheduleWakeup", { delaySeconds: 600 })).aoe.lease?.ttl_ms).toBe(600_000);
-      expect(answer(2)).toEqual([{ ...lease, op: "acquire", ttl_ms: 60_000 }]);
+      // Set in a prompt: held until that prompt ends.
+      prompt(1);
+      wake("a");
+      answer(99);
+      expect(released()).toEqual([]);
+      answer(1);
+      expect(released()).toEqual([release]);
+
+      // Set in a turn nobody prompted: held until the session's next prompt opens, with no agent frame needed.
+      wake("b");
+      answer(98);
+      prompt(2, "other");
+      expect(released()).toEqual([]);
       prompt(3);
-      expect(answer(3)).toEqual([]);
+      expect(released()).toEqual([release]);
+      answer(3);
+      expect(released()).toEqual([]);
+      live.dispose();
     });
 
     it("drops a failed call's wake from the lease", () => {

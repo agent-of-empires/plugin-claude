@@ -14,6 +14,8 @@ export class LoadWindow {
   private readonly pending = new Map<string, string>();
   /** The same for each `session/prompt`. */
   private readonly prompts = new Map<string, string>();
+  /** Called with the session when one of its prompts opens or ends. */
+  onPromptChange: (sessionId: string) => void = () => undefined;
 
   /** One client-to-agent line, without its delimiter. */
   onClientLine(line: string): void {
@@ -29,7 +31,12 @@ export class LoadWindow {
     const { id } = msg;
     const { sessionId } = msg.params;
     if ((typeof id === "string" || typeof id === "number") && typeof sessionId === "string") {
-      (msg.method === "session/load" ? this.pending : this.prompts).set(JSON.stringify(id), sessionId);
+      if (msg.method === "session/load") {
+        this.pending.set(JSON.stringify(id), sessionId);
+      } else {
+        this.prompts.set(JSON.stringify(id), sessionId);
+        this.onPromptChange(sessionId);
+      }
     }
   }
 
@@ -38,7 +45,11 @@ export class LoadWindow {
     if (value.method === undefined && value.id !== undefined) {
       const id = JSON.stringify(value.id);
       this.pending.delete(id);
-      this.prompts.delete(id);
+      const prompted = this.prompts.get(id);
+      if (prompted !== undefined) {
+        this.prompts.delete(id);
+        this.onPromptChange(prompted);
+      }
     }
   }
 
