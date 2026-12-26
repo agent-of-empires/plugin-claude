@@ -7,7 +7,9 @@
 // It also tracks the open `session/prompt` requests, so that a turn nobody prompted can be told apart.
 
 import { isObject } from "../proxy-sdk/envelope.js";
-import { LineSplitter, splitDelimiter } from "../proxy-sdk/lines.js";
+
+const LF = 0x0a;
+const CR = 0x0d;
 
 export class LoadWindow {
   /** JSON-RPC id of each `session/load` that has no response yet, to its session id. */
@@ -72,8 +74,22 @@ export class LoadWindow {
   }
 }
 
-/** Splits the bytes of a stream into lines and passes each to `onLine`, whatever its size: a prompt can hold images. */
+/**
+ * Splits the bytes of a stream into lines and passes each to `onLine`, whatever its size: a prompt can
+ * hold images. The pieces of a line are joined once, so a long line costs linear time.
+ */
 export function sniffLines(onLine: (line: string) => void): (chunk: Buffer) => void {
-  const splitter = new LineSplitter();
-  return (chunk) => splitter.push(chunk).forEach((line) => onLine(splitDelimiter(line).body.toString("utf8")));
+  let pieces: Buffer[] = [];
+  return (chunk) => {
+    let start = 0;
+    for (let end = chunk.indexOf(LF); end !== -1; end = chunk.indexOf(LF, start)) {
+      const line = Buffer.concat([...pieces, chunk.subarray(start, end)]);
+      pieces = [];
+      start = end + 1;
+      onLine(line.toString("utf8", 0, line.at(-1) === CR ? line.length - 1 : line.length));
+    }
+    if (start < chunk.length) {
+      pieces.push(chunk.subarray(start));
+    }
+  };
 }

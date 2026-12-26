@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { LoadWindow, sniffLines } from "../../src/interpreters/load-window";
 
 const load = (id: unknown, sessionId: unknown, method = "session/load") => JSON.stringify({ jsonrpc: "2.0", id, method, params: { sessionId, cwd: "/w", mcpServers: [] } });
@@ -90,6 +90,20 @@ describe("sniffLines", () => {
     const cut = bytes.indexOf(0xc3) + 1;
     expect(collect([bytes.subarray(0, cut), bytes.subarray(cut, cut + 4), bytes.subarray(cut + 4)])).toEqual(['{"a":"é"}', '{"b":2}']);
     expect(collect([Buffer.from('{"c"'), Buffer.from(":3}\n")])).toEqual(['{"c":3}']);
+  });
+
+  it("drops the carriage return, also when it ends a chunk, and passes empty lines", () => {
+    expect(collect([Buffer.from("a\r"), Buffer.from("\nb\r\n\n"), Buffer.from("\r\n")])).toEqual(["a", "b", "", ""]);
+  });
+
+  it("copies a line that comes in many chunks only once", () => {
+    const concat = vi.spyOn(Buffer, "concat");
+    const piece = Buffer.alloc(64, 0x61);
+    const lines = collect([...Array<Buffer>(1000).fill(piece), Buffer.from("\n")]);
+    const calls = concat.mock.calls.length;
+    concat.mockRestore();
+    expect(lines).toEqual(["a".repeat(64_000)]);
+    expect(calls).toBe(1);
   });
 
   it("reads a line of any size", () => {
