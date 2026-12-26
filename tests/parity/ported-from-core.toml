@@ -57,7 +57,7 @@ A custom agent (`custom_agents` plus `agent_detect_as` mapped onto claude) resol
 alias, not the raw tool name. Its launch pins a `--session-id`, and after a stop and restart
 the same id is pinned again (core issues #3576 and #3638).
 """
-blocked_by = "plugin-claude #3 (resume and pre-minted id declarations); core #5313 (pre-minted ids), #7480 (recovery policy). `launch.resume` predates API 52 (`launch.capture.preassign` is API 62, core #7485; `launch.resume_command` is API 72, core #7660), the recovery policy is not declarable."
+blocked_by = "plugin-claude #3 (resume and pre-minted id declarations); core #5313 (pre-minted ids), #7480 (recovery policy). `launch.resume` predates API 52 and `launch.capture.preassign` is API 62 (core #7485); the recovery policy is not declarable."
 missing = "A plugin declaration of the pinned `--session-id` and resume argv, a recovery policy declaration (core #7480), and core support to resolve `agent_detect_as` aliases to a plugin-declared tool. The core helper assert_pins_survive_restart has no plugin-side equivalent."
 
 [[test]]
@@ -71,7 +71,7 @@ outcome unconfirmed" (core main text; v1.30.0 printed "Restart finalization is p
 reservation is left on the row, the stored id and transcript
 are unchanged, and the agent was launched with `--resume`.
 """
-blocked_by = "plugin-claude #3 (resume declarations); core #7480 (recovery policy). `launch.resume` predates API 52 (`launch.capture.preassign` is API 62, core #7485; `launch.resume_command` is API 72, core #7660), but declaring capture also changes store routing (see the header)."
+blocked_by = "plugin-claude #3 (resume declarations); core #7480 (recovery policy). `launch.resume` predates API 52, but declaring capture also changes store routing (see the header)."
 missing = "Plugin-declared resume argv (`--resume <id>`), a fake agent that logs its args, a tmux shim that fails the window_linked probe, and direct edits of the stored session row (core fixtures: patch_session, seed_claude_transcript)."
 
 [[test]]
