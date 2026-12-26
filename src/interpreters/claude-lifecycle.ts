@@ -4,7 +4,7 @@
 //   Bash with toolResponse.backgroundTaskId     -> background_task started + monitor
 //   Workflow with status "async_launched"       -> background_task + workflow_run started
 //   TaskStop "Successfully stopped task ..."    -> background_task ended (stopped)
-//   ScheduleWakeup with rawInput.delaySeconds   -> wakeup + a lease until the wake time
+//   ScheduleWakeup with rawInput.delaySeconds   -> wakeup + a lease
 //   Monitor with rawInput.description/.command  -> monitor
 //
 // Every emission rides on a `tool_call_update` of the same tool call with no other
@@ -16,6 +16,13 @@ import { isObject, LEASE_TTL_MAX_MS } from "../proxy-sdk/envelope.js";
 import type { AoePrimitives, Emission, Frame, Interpreter, LeaseOp } from "../proxy-sdk/index.js";
 import type { LoadWindow } from "./load-window.js";
 import { carrier, type Tracker } from "./tracker.js";
+
+interface Wake {
+  /** Epoch milliseconds. */
+  at: number;
+  /** Whether a prompt was open when it was set. */
+  prompted: boolean;
+}
 
 /** Tool titles and ids seen so far, bounded. */
 const REMEMBERED = 512;
@@ -60,14 +67,14 @@ function metadataOnly(update: Record<string, unknown>): boolean {
 export function createClaudeLifecycle(tracker: Tracker, now: () => number = Date.now, loadWindow?: LoadWindow): Interpreter {
   const titles = new Map<string, string>();
   const armed = new Map<string, true>();
-  /** Each session's pending wake times by tool call. Core arms no watchdog for a claimed wakeup, so a lease covers them. */
-  const wakes = new Map<string, Map<string, number>>();
+  /** Each session's pending wakes by tool call. Core arms no watchdog for a claimed wakeup, so a lease covers them. */
+  const wakes = new Map<string, Map<string, Wake>>();
 
   /** The session's lease until its latest pending wake, which expires on its own, or its release when none is left. */
-  const cover = (sessionId: string, pending: Map<string, number>): LeaseOp => {
+  const cover = (sessionId: string, pending: Map<string, Wake>): LeaseOp => {
     // Core keys leases by id alone, across sessions.
     const lease = { id: `wakeup:${sessionId}`, kind: "task" } as const;
-    const left = Math.max(...pending.values()) - now();
+    const left = Math.max(...[...pending.values()].map(({ at }) => at)) - now();
     if (left < 0) {
       wakes.delete(sessionId);
       return { ...lease, op: "release" };
@@ -75,9 +82,26 @@ export function createClaudeLifecycle(tracker: Tracker, now: () => number = Date
     return { ...lease, op: "acquire", ttl_ms: Math.min(Math.max(1, Math.ceil(left)), LEASE_TTL_MAX_MS) };
   };
 
+  /**
+   * A wake set in a prompt is covered only until that prompt ends, as core did it: a live lease
+   * also holds open any later turn that nobody prompted. One set in such a turn stays covered.
+   */
+  const endPrompts = (): Emission[] =>
+    [...wakes].flatMap(([sessionId, pending]) => {
+      const ended = [...pending].filter(([, wake]) => wake.prompted).map(([toolCallId]) => toolCallId);
+      if (ended.length === 0 || loadWindow?.openPrompt(sessionId) != null) {
+        return [];
+      }
+      ended.forEach((toolCallId) => pending.delete(toolCallId));
+      return [{ sessionId, update: carrier(ended[0]), aoe: { lease: cover(sessionId, pending) } }];
+    });
+
   return (frame: Frame): Emission[] => {
     const { value } = frame;
     loadWindow?.onAgentFrame(value);
+    if (value.method === undefined) {
+      return endPrompts();
+    }
     if (value.method !== "session/update" || !isObject(value.params)) {
       return [];
     }
@@ -119,9 +143,9 @@ export function createClaudeLifecycle(tracker: Tracker, now: () => number = Date
         const secs = delaySeconds(raw);
         if (secs !== null) {
           const at = now() + secs * 1000;
-          const pending = wakes.get(sessionId) ?? new Map<string, number>();
+          const pending = wakes.get(sessionId) ?? new Map<string, Wake>();
           remember(armed, mark, true);
-          remember(pending, toolCallId, at);
+          remember(pending, toolCallId, { at, prompted: loadWindow?.openPrompt(sessionId) != null });
           remember(wakes, sessionId, pending);
           return out({
             wakeup: { at: new Date(at).toISOString(), reason: typeof raw.reason === "string" ? raw.reason : null },

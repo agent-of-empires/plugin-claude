@@ -197,6 +197,30 @@ describe("claude lifecycle interpreter", () => {
       expect(only(call("c", "ScheduleWakeup", { delaySeconds: 60 })).aoe.lease?.ttl_ms).toBe(60_000);
     });
 
+    it("covers a wake set in a prompt only until the prompt ends", () => {
+      const window = new LoadWindow();
+      interpret = createClaudeLifecycle(tracker, () => NOW, window);
+      const prompt = (id: number) => window.onClientLine(JSON.stringify({ jsonrpc: "2.0", id, method: "session/prompt", params: { sessionId: SESSION, prompt: [] } }));
+      const answer = (id: number) => {
+        const value = { jsonrpc: "2.0", id, result: { stopReason: "end_turn" } };
+        return interpret({ value, raw: Buffer.from(JSON.stringify(value)) }).map((e) => expectValid(e).lease);
+      };
+      const lease = { id: `wakeup:${SESSION}`, kind: "task" };
+      prompt(1);
+      expect(only(call("a", "ScheduleWakeup", { delaySeconds: 600 })).aoe.lease).toEqual({ ...lease, op: "acquire", ttl_ms: 600_000 });
+      expect(answer(99)).toEqual([]);
+      expect(answer(1)).toEqual([{ ...lease, op: "release" }]);
+      expect(answer(1)).toEqual([]);
+
+      // One set in a turn nobody prompted stays covered through a later prompt.
+      only(call("b", "ScheduleWakeup", { delaySeconds: 60 }));
+      prompt(2);
+      expect(only(call("c", "ScheduleWakeup", { delaySeconds: 600 })).aoe.lease?.ttl_ms).toBe(600_000);
+      expect(answer(2)).toEqual([{ ...lease, op: "acquire", ttl_ms: 60_000 }]);
+      prompt(3);
+      expect(answer(3)).toEqual([]);
+    });
+
     it("drops a failed call's wake from the lease", () => {
       const failed = (id: string, extra = {}) => interpret(frame({ sessionUpdate: "tool_call_update", toolCallId: id, status: "failed", ...extra }));
       only(call("a", "ScheduleWakeup", { delaySeconds: 600 }));
