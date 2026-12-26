@@ -143,6 +143,14 @@ describe("a limit that comes only as text", () => {
     expect(setup().sent(report("rejected", "seven_day"), image)).toHaveLength(1);
   });
 
+  it("starts over after a prompt that sent no update", () => {
+    const { sent, prompt, answer } = setup();
+    expect(sent(text("Working."))).toEqual([]);
+    prompt(1);
+    answer(1);
+    expect(sent(text(NOTICE))).toEqual([REJECTED]);
+  });
+
   it("starts over after a turn that stalled, as core does after two minutes", () => {
     for (const before of [text("Working."), tool]) {
       const { sent, wait } = setup();

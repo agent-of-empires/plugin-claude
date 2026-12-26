@@ -63,6 +63,8 @@ export function rateLimitOf(info: unknown): RateLimit | null {
 interface Turn {
   /** The prompt that owns the turn, or null when nobody prompted it. */
   prompt: string | null;
+  /** The session's prompt generation when the turn started. */
+  generation: number;
   /** Reset of each window Claude reported rejected, as core keeps them. */
   rejected: Map<string, number>;
   /** The agent text so far; null once the turn cannot be a lone limit sentence. */
@@ -82,12 +84,13 @@ export class TurnLimits {
     readonly now: () => number = Date.now,
   ) {}
 
-  /** The session's turn, started over when its prompt has changed. */
+  /** The session's turn, started over once a prompt has opened or ended. */
   turn(sessionId: string): Turn {
     const prompt = this.loadWindow?.openPrompt(sessionId) ?? null;
+    const generation = this.loadWindow?.generation(sessionId) ?? 0;
     let turn = this.turns.get(sessionId);
-    if (!turn || turn.prompt !== prompt) {
-      turn = { prompt, rejected: new Map(), text: prompt === null ? "" : null, sent: null, seen: this.now() };
+    if (!turn || turn.generation !== generation) {
+      turn = { prompt, generation, rejected: new Map(), text: prompt === null ? "" : null, sent: null, seen: this.now() };
       this.turns.set(sessionId, turn);
     }
     return turn;

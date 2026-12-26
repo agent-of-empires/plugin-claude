@@ -18,6 +18,17 @@ export class LoadWindow {
   private readonly prompts = new Map<string, string>();
   /** Called with the session when one of its prompts opens or ends. */
   onPromptChange: (sessionId: string) => void = () => undefined;
+  /** How many times each session's prompts have opened or ended. */
+  private readonly changes = new Map<string, number>();
+
+  private changed(sessionId: string): void {
+    this.changes.set(sessionId, this.generation(sessionId) + 1);
+    this.onPromptChange(sessionId);
+  }
+
+  generation(sessionId: string): number {
+    return this.changes.get(sessionId) ?? 0;
+  }
 
   /** One client-to-agent line, without its delimiter. */
   onClientLine(line: string): void {
@@ -43,7 +54,7 @@ export class LoadWindow {
           }
         }
         this.prompts.set(JSON.stringify(id), sessionId);
-        this.onPromptChange(sessionId);
+        this.changed(sessionId);
       }
     }
   }
@@ -56,7 +67,7 @@ export class LoadWindow {
       const prompted = this.prompts.get(id);
       if (prompted !== undefined) {
         this.prompts.delete(id);
-        this.onPromptChange(prompted);
+        this.changed(prompted);
       }
     }
   }
