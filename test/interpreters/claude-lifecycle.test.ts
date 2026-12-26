@@ -169,12 +169,12 @@ describe("claude lifecycle interpreter", () => {
         expect(out).toHaveLength(1);
         return expectValid(out[0]).lease;
       };
-      const held = (ttl_ms: number) => ({ id: "wakeup", kind: "task", op: "acquire", ttl_ms });
+      const held = (ttl_ms: number, sessionId = SESSION) => ({ id: `wakeup:${sessionId}`, kind: "task", op: "acquire", ttl_ms });
       expect(lease("a", 600)).toEqual(held(600_000));
       clock += 60_000;
       // A shorter wake does not shorten the cover, and another session has its own.
       expect(lease("b", 60)).toEqual(held(540_000));
-      expect(lease("c", 60, "other")).toEqual(held(60_000));
+      expect(lease("c", 60, "other")).toEqual(held(60_000, "other"));
       expect(lease("d", 1200)).toEqual(held(1_200_000));
       clock += 1_200_001;
       expect(lease("e", 0)).toEqual(held(1));
@@ -183,6 +183,29 @@ describe("claude lifecycle interpreter", () => {
       // A clock set back must not push the ttl past the lease maximum, which would end the proxy.
       clock -= 60_000;
       expect(lease("h", 5)).toEqual(held(3_600_000));
+    });
+
+    it("releases the lease when the loop stops, and only if one is held", () => {
+      const stop = (id: string) => interpret(call(id, "ScheduleWakeup", { stop: true }));
+      expect(stop("s0")).toEqual([]);
+      only(call("a", "ScheduleWakeup", { delaySeconds: 600 }));
+      only(call("b", "ScheduleWakeup", { delaySeconds: 60 }));
+      const [released, ...rest] = stop("s1");
+      expect(rest).toEqual([]);
+      expect(expectValid(released).lease).toEqual({ id: `wakeup:${SESSION}`, kind: "task", op: "release" });
+      expect(stop("s2")).toEqual([]);
+      expect(only(call("c", "ScheduleWakeup", { delaySeconds: 60 })).aoe.lease?.ttl_ms).toBe(60_000);
+    });
+
+    it("drops a failed call's wake from the lease", () => {
+      const failed = (id: string, extra = {}) => interpret(frame({ sessionUpdate: "tool_call_update", toolCallId: id, status: "failed", ...extra }));
+      only(call("a", "ScheduleWakeup", { delaySeconds: 600 }));
+      only(call("b", "ScheduleWakeup", { delaySeconds: 60 }));
+      expect(failed("other")).toEqual([]);
+      expect(failed("a").map((e) => expectValid(e).lease)).toEqual([{ id: `wakeup:${SESSION}`, kind: "task", op: "acquire", ttl_ms: 60_000 }]);
+      expect(failed("b").map((e) => expectValid(e).lease)).toEqual([{ id: `wakeup:${SESSION}`, kind: "task", op: "release" }]);
+      expect(failed("b")).toEqual([]);
+      expect(failed("c", { title: "ScheduleWakeup", rawInput: { delaySeconds: 60 } })).toEqual([]);
     });
 
     it("cuts a longer delay to an hour (core: a_wakeup_delay_is_cut_to_an_hour)", () => {

@@ -106,18 +106,20 @@ function takeBack(turn: Turn): RateLimit[] {
 /** Records a report by core's rules (`record_primitive_rate_limit`). Returns what the text window needs in turn. */
 function record(turn: Turn, report: RateLimit): RateLimit[] {
   const window = report.window ?? "";
+  const rejected = report.status === "rejected" && report.overage !== "allowed";
+  if (rejected && !report.resets_at) {
+    // Core ignores it, so a window sent for the text still stands.
+    return [];
+  }
   if (turn.sent && (turn.sent.window ?? "") === window) {
     // Core keeps one reset per window, and the report has just replaced it.
     turn.sent = null;
   }
-  if (report.status !== "rejected" || report.overage === "allowed") {
+  if (!rejected) {
     turn.rejected.delete(window);
     return [];
   }
-  if (!report.resets_at) {
-    return [];
-  }
-  turn.rejected.set(window, Date.parse(report.resets_at));
+  turn.rejected.set(window, Date.parse(report.resets_at as string));
   return takeBack(turn);
 }
 
@@ -127,7 +129,7 @@ function readText(turn: Turn, chunk: string, limits: TurnLimits, sessionId: stri
     return [];
   }
   // The adapter can restate the whole message after streaming it; core drops that copy.
-  if (chunk !== turn.text) {
+  if (turn.text === "" || chunk.trimStart() !== turn.text) {
     turn.text += turn.text === "" ? chunk.trimStart() : chunk;
   }
   if (!isLimitNotice(turn.text)) {

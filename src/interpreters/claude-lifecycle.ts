@@ -13,7 +13,7 @@
 // transcript, see `task-transcript.ts`.
 
 import { isObject, LEASE_TTL_MAX_MS } from "../proxy-sdk/envelope.js";
-import type { AoePrimitives, Emission, Frame, Interpreter } from "../proxy-sdk/index.js";
+import type { AoePrimitives, Emission, Frame, Interpreter, LeaseOp } from "../proxy-sdk/index.js";
 import type { LoadWindow } from "./load-window.js";
 import { carrier, type Tracker } from "./tracker.js";
 
@@ -60,8 +60,20 @@ function metadataOnly(update: Record<string, unknown>): boolean {
 export function createClaudeLifecycle(tracker: Tracker, now: () => number = Date.now, loadWindow?: LoadWindow): Interpreter {
   const titles = new Map<string, string>();
   const armed = new Map<string, true>();
-  /** Each session's latest wake time: core arms no watchdog for a claimed wakeup, so a lease covers it until then. */
-  const wakes = new Map<string, number>();
+  /** Each session's pending wake times by tool call. Core arms no watchdog for a claimed wakeup, so a lease covers them. */
+  const wakes = new Map<string, Map<string, number>>();
+
+  /** The session's lease until its latest pending wake, which expires on its own, or its release when none is left. */
+  const cover = (sessionId: string, pending: Map<string, number>): LeaseOp => {
+    // Core keys leases by id alone, across sessions.
+    const lease = { id: `wakeup:${sessionId}`, kind: "task" } as const;
+    const left = Math.max(...pending.values()) - now();
+    if (left < 0) {
+      wakes.delete(sessionId);
+      return { ...lease, op: "release" };
+    }
+    return { ...lease, op: "acquire", ttl_ms: Math.min(Math.max(1, Math.ceil(left)), LEASE_TTL_MAX_MS) };
+  };
 
   return (frame: Frame): Emission[] => {
     const { value } = frame;
@@ -88,23 +100,32 @@ export function createClaudeLifecycle(tracker: Tracker, now: () => number = Date
     if (title) {
       remember(titles, toolCallId, title);
     }
+    if (update.status === "failed") {
+      const pending = wakes.get(sessionId);
+      if (pending?.delete(toolCallId)) {
+        return out({ lease: cover(sessionId, pending) });
+      }
+    }
     const raw = update.rawInput;
     if (isObject(raw)) {
       // A wake tool's args can arrive on the tool call or on a later, untitled update.
       const tool = title ?? titles.get(toolCallId);
       const mark = `${tool}:${toolCallId}`;
-      if (tool === "ScheduleWakeup" && !armed.has(mark)) {
+      if (tool === "ScheduleWakeup" && raw.stop === true) {
+        // Ends the loop: Claude cancels its pending wakes.
+        return wakes.has(sessionId) ? out({ lease: cover(sessionId, new Map()) }) : [];
+      }
+      if (tool === "ScheduleWakeup" && !armed.has(mark) && update.status !== "failed") {
         const secs = delaySeconds(raw);
         if (secs !== null) {
-          const seen = now();
-          const at = seen + secs * 1000;
-          const until = Math.max(at, wakes.get(sessionId) ?? 0);
+          const at = now() + secs * 1000;
+          const pending = wakes.get(sessionId) ?? new Map<string, number>();
           remember(armed, mark, true);
-          remember(wakes, sessionId, until);
+          remember(pending, toolCallId, at);
+          remember(wakes, sessionId, pending);
           return out({
             wakeup: { at: new Date(at).toISOString(), reason: typeof raw.reason === "string" ? raw.reason : null },
-            // One id per session: a shorter second wake keeps the cover of the first. It expires on its own.
-            lease: { id: "wakeup", kind: "task", op: "acquire", ttl_ms: Math.min(Math.max(1, Math.ceil(until - seen)), LEASE_TTL_MAX_MS) },
+            lease: cover(sessionId, pending),
           });
         }
       } else if (tool === "Monitor" && !armed.has(mark)) {

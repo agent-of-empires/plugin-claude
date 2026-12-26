@@ -8,7 +8,7 @@
 
 import { isObject } from "../proxy-sdk/envelope.js";
 
-/** A client line longer than this is not a `session/load`, and is not buffered. A longer prompt goes unseen. */
+/** A client line longer than this is not a `session/load`, and is not buffered. It can be a prompt with an image, see `onLongLine`. */
 const MAX_LINE_BYTES = 1024 * 1024;
 
 export class LoadWindow {
@@ -16,6 +16,8 @@ export class LoadWindow {
   private readonly pending = new Map<string, string>();
   /** The same for each `session/prompt`. */
   private readonly prompts = new Map<string, string>();
+  /** A client line too long to read came in, and no prompt has ended since that is not in `prompts`. */
+  private unreadPrompt = false;
 
   /** One client-to-agent line, without its delimiter. */
   onClientLine(line: string): void {
@@ -35,12 +37,20 @@ export class LoadWindow {
     }
   }
 
+  /** A client line that was too long to read. Only a prompt gets that long, but its id and session are unknown. */
+  onLongLine(): void {
+    this.unreadPrompt = true;
+  }
+
   /** One agent-to-client message: a response (no `method`) closes the window of its id. */
   onAgentFrame(value: Record<string, unknown>): void {
     if (value.method === undefined && value.id !== undefined) {
       const id = JSON.stringify(value.id);
-      this.pending.delete(id);
-      this.prompts.delete(id);
+      const known = [this.pending.delete(id), this.prompts.delete(id)].includes(true);
+      // Only a prompt's result has a stop reason.
+      if (!known && (value.error !== undefined || (isObject(value.result) && value.result.stopReason !== undefined))) {
+        this.unreadPrompt = false;
+      }
     }
   }
 
@@ -48,14 +58,14 @@ export class LoadWindow {
     return [...this.pending.values()].includes(sessionId);
   }
 
-  /** The id of the session's latest open prompt, or null while nobody prompted it. */
+  /** The id of the session's latest open prompt, or null while nobody prompted it. An unread prompt counts for every session. */
   openPrompt(sessionId: string): string | null {
-    return [...this.prompts].reverse().find(([, prompted]) => prompted === sessionId)?.[0] ?? null;
+    return [...this.prompts].reverse().find(([, prompted]) => prompted === sessionId)?.[0] ?? (this.unreadPrompt ? "unread" : null);
   }
 }
 
-/** Splits the bytes of a stream into lines and passes each to `onLine`. A line that is too long is skipped. */
-export function sniffLines(onLine: (line: string) => void): (chunk: Buffer) => void {
+/** Splits the bytes of a stream into lines and passes each to `onLine`. A line that is too long is skipped, and reported to `onLong`. */
+export function sniffLines(onLine: (line: string) => void, onLong: () => void = () => undefined): (chunk: Buffer) => void {
   let carry = Buffer.alloc(0);
   let skipping = false;
   return (chunk) => {
@@ -67,14 +77,19 @@ export function sniffLines(onLine: (line: string) => void): (chunk: Buffer) => v
           if (carry.length + rest.length > MAX_LINE_BYTES) {
             carry = Buffer.alloc(0);
             skipping = true;
+            onLong();
           } else {
             carry = Buffer.concat([carry, rest]);
           }
         }
         return;
       }
-      if (!skipping && carry.length + end <= MAX_LINE_BYTES) {
-        onLine(Buffer.concat([carry, rest.subarray(0, end)]).toString("utf8"));
+      if (!skipping) {
+        if (carry.length + end <= MAX_LINE_BYTES) {
+          onLine(Buffer.concat([carry, rest.subarray(0, end)]).toString("utf8"));
+        } else {
+          onLong();
+        }
       }
       carry = Buffer.alloc(0);
       skipping = false;

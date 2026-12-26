@@ -109,6 +109,25 @@ describe("a limit that comes only as text", () => {
     expect(sent(text(NOTICE), text(NOTICE), text(" · out of usage credits"), done)).toEqual([REJECTED, REJECTED, REJECTED]);
   });
 
+  it("ignores a restated message that starts with white space", () => {
+    const { sent } = setup();
+    expect(sent(text(`\n ${NOTICE}`), text(`\n ${NOTICE}`))).toEqual([REJECTED, REJECTED]);
+  });
+
+  it("still takes the window back after a rejection with no reset, which core ignores", () => {
+    const bare = { status: "rejected", resets_at: null, window: "five_hour", overage: null };
+    expect(setup().sent(text(NOTICE), report("rejected", "five_hour", 0), tool)).toEqual([REJECTED, bare, TAKEN_BACK]);
+  });
+
+  it("reads no text of a prompt too long to read", () => {
+    const window = new LoadWindow();
+    const interpret = createRateLimit(new TurnLimits(window, () => NOW));
+    window.onLongLine();
+    expect(interpret(text(NOTICE))).toEqual([]);
+    window.onAgentFrame({ jsonrpc: "2.0", id: 9, result: { stopReason: "end_turn" } });
+    expect(interpret(text(NOTICE))).toHaveLength(1);
+  });
+
   it("takes the window back when the turn goes on", () => {
     for (const next of [text("\n\nThen the build passed."), tool, user]) {
       const { sent } = setup();
