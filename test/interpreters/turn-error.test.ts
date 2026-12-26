@@ -83,14 +83,16 @@ describe("turn_error interpreter", () => {
       const limits = new TurnLimits(window, () => NOW);
       const fail = createTurnError(limits);
       const report = createRateLimit(limits);
+      // The id of the latest prompt: the one an error answers.
+      let current = 0;
       return {
-        prompt: (id: number) => window.onClientLine(JSON.stringify({ jsonrpc: "2.0", id, method: "session/prompt", params: { sessionId: "s1" } })),
+        prompt: (id: number) => window.onClientLine(JSON.stringify({ jsonrpc: "2.0", id: (current = id), method: "session/prompt", params: { sessionId: "s1" } })),
         report: (info: Record<string, unknown>) => {
           const value = { jsonrpc: "2.0", method: "session/update", params: { sessionId: "s1", update: { sessionUpdate: "usage_update", used: 1, size: 2, cost: { amount: 1 }, _meta: { "_claude/rateLimit": info } } } };
           report({ value, raw: Buffer.from(JSON.stringify(value)) });
         },
         fail: (message: string, errorKind = "rate_limit") => {
-          const out = fail({ sessionId: "s1", requestId: 1, error: err(message, { errorKind }) });
+          const out = fail({ sessionId: "s1", requestId: current, error: err(message, { errorKind }) });
           expect(out).toHaveLength(1);
           return expectValid(out[0]);
         },
