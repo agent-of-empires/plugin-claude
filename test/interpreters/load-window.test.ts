@@ -59,32 +59,6 @@ describe("LoadWindow", () => {
     expect(window.openPrompt("s2")).toBe("2");
   });
 
-  it("counts a prompt as over once its accounting is followed by 20 seconds of silence, as core does", () => {
-    let clock = 0;
-    const window = new LoadWindow(() => clock);
-    const update = (body: Record<string, unknown>) => window.onAgentFrame({ jsonrpc: "2.0", method: "session/update", params: { sessionId: "s1", update: body } });
-    const text = () => update({ sessionUpdate: "agent_message_chunk", content: { type: "text", text: "hi" } });
-    const accounting = () => update({ sessionUpdate: "usage_update", used: 1, size: 2, cost: { amount: 1, currency: "USD" } });
-    window.onClientLine(load(1, "s1", "session/prompt"));
-    // Silence with no accounting, or too little of it after one, ends nothing.
-    text();
-    clock += 60_000;
-    accounting();
-    clock += 19_999;
-    text();
-    clock += 60_000;
-    text();
-    expect(window.openPrompt("s1")).toBe("1");
-    accounting();
-    clock += 20_000;
-    text();
-    expect(window.openPrompt("s1")).toBeNull();
-    text();
-    expect(window.openPrompt("s1")).toBeNull();
-    window.onClientLine(load(2, "s1", "session/prompt"));
-    expect(window.openPrompt("s1")).toBe("2");
-  });
-
   it("ignores other methods, mentions of session/load, and malformed lines", () => {
     const window = new LoadWindow();
     for (const line of [

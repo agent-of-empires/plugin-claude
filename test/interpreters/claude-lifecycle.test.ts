@@ -258,6 +258,10 @@ describe("claude lifecycle interpreter", () => {
 
       // A lease that was released is not taken again.
       only(call("b", "ScheduleWakeup", { delaySeconds: 3600 }));
+      only(call("c", "ScheduleWakeup", { delaySeconds: 3600 }));
+      vi.advanceTimersByTime(1_800_000);
+      expect(sent.splice(0)).toHaveLength(1);
+      only(call("d", "ScheduleWakeup", { delaySeconds: 3600 }));
       prompt(2);
       expect(sent.splice(0).map((e) => expectValid(e).lease)).toMatchObject([{ op: "release" }]);
       vi.advanceTimersByTime(7_200_000);

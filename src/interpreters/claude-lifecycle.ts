@@ -65,9 +65,13 @@ export function createClaudeLifecycle(tracker: Tracker, now: () => number = Date
   const armed = new Map<string, true>();
   /** Each session's pending wake times by tool call. Core arms no watchdog for a claimed wakeup, so a lease covers them. */
   const wakes = new Map<string, Map<string, number>>();
+  /** Each session's timer that renews its lease. */
+  const renewals = new Map<string, ReturnType<typeof setTimeout>>();
 
   /** The session's lease until its latest pending wake (plus the grace), which expires on its own, or its release when none is left. */
   const cover = (sessionId: string, pending: Map<string, number>): LeaseOp => {
+    clearTimeout(renewals.get(sessionId));
+    renewals.delete(sessionId);
     // Core keys leases by id alone, across sessions.
     const lease = { id: `wakeup:${sessionId}`, kind: "task" } as const;
     const grace = loadWindow?.openPrompt(sessionId) != null ? PROMPT_GRACE_MS : 0;
@@ -78,14 +82,9 @@ export function createClaudeLifecycle(tracker: Tracker, now: () => number = Date
     }
     if (left > LEASE_TTL_MAX_MS) {
       // One lease lasts an hour at most, so it is renewed once the rest fits in one.
-      setTimeout(
-        () => {
-          if (wakes.get(sessionId) === pending) {
-            tracker.send(leaseFrame(sessionId, pending));
-          }
-        },
-        Math.min(left - LEASE_TTL_MAX_MS, PROMPT_GRACE_MS),
-      ).unref();
+      const timer = setTimeout(() => tracker.send(leaseFrame(sessionId, pending)), Math.min(left - LEASE_TTL_MAX_MS, PROMPT_GRACE_MS));
+      timer.unref();
+      renewals.set(sessionId, timer);
     }
     return { ...lease, op: "acquire", ttl_ms: Math.min(Math.max(1, Math.ceil(left)), LEASE_TTL_MAX_MS) };
   };
