@@ -19,7 +19,10 @@ const JUST_ELAPSED_MS = 600_000;
 /** The two instants of a repeated local time lie at most this far apart. */
 const FOLD_SPAN_MS = 2 * HOUR_MS;
 
-const NOTICE = /^(?:you've hit your(?:\s+(?:5-hour|five-hour|session|daily|weekly|monthly|usage|opus))*\s+limit|(?:claude (?:ai )?)?usage limit reached)$/;
+const MODIFIER = "(?:5-hour|five-hour|session|daily|weekly|monthly|usage|opus)";
+const NOTICE = new RegExp(`^(?:you've hit your(?:\\s+${MODIFIER})*\\s+limit|(?:claude (?:ai )?)?usage limit reached)$`);
+/** The modifiers before "limit". The bounds keep a long error message linear. */
+const NAMED = new RegExp(`\\b((?:${MODIFIER}\\s{1,8}){1,8})limit\\b`, "i");
 const RESET = /^(?:([a-z]{3})[a-z]* +(\d{1,2})(?:, | at ))?(\d{1,2})(?::(\d{1,2}))?(am|pm) \(([^()]{1,64})\)/i;
 const MONTHS = ["jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"];
 
@@ -34,12 +37,16 @@ export function isLimitNotice(text: string): boolean {
   return NOTICE.test(clause);
 }
 
+/** Claude's `rateLimitType` for the window the prose names. It has none for a daily, monthly or plain usage limit. */
 function windowOf(prose: string): string | null {
-  const text = prose.toLowerCase();
-  if (text.includes("weekly limit")) {
+  const name = NAMED.exec(prose)?.[1].toLowerCase() ?? "";
+  if (name.includes("opus")) {
+    return "seven_day_opus";
+  }
+  if (name.includes("weekly")) {
     return "seven_day";
   }
-  return text.includes("5-hour limit") || text.includes("session limit") ? "five_hour" : null;
+  return /-hour|session/.test(name) ? "five_hour" : null;
 }
 
 /** Converts an instant to the zone's wall clock, as if that were UTC. Null for an unknown zone. */

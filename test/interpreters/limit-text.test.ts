@@ -56,6 +56,33 @@ describe("limitFromText", () => {
     expect(reset(text)).toBe(want);
   });
 
+  it.each<[string, string | null]>([
+    ["5-hour", "five_hour"],
+    ["Five-hour", "five_hour"],
+    ["session usage", "five_hour"],
+    ["weekly", "seven_day"],
+    ["weekly  usage", "seven_day"],
+    ["weekly Opus", "seven_day_opus"],
+    ["Opus weekly", "seven_day_opus"],
+    ["Opus", "seven_day_opus"],
+    ["usage", null],
+    ["daily", null],
+    ["monthly", null],
+  ])("classifies a %s limit as %s", (name, window) => {
+    const text = `You've hit your ${name} limit · resets 1pm (UTC)`;
+    expect(isLimitNotice(text)).toBe(true);
+    expect(limitFromText(text, Date.parse(NOW))).toMatchObject({ status: "rejected", window });
+    // Eight hours ahead: too far for a five-hour window, however it is spelled.
+    expect(reset(`You've hit your ${name} limit · resets 6pm (UTC)`) === null).toBe(window === "five_hour");
+  });
+
+  it("classifies a long message in linear time", () => {
+    const start = performance.now();
+    expect(reset("weekly ".repeat(50_000))).toBeNull();
+    expect(reset(`weekly${" ".repeat(200_000)}`)).toBeNull();
+    expect(performance.now() - start).toBeLessThan(500);
+  });
+
   it("names the window, and gives a five-hour one no reset it cannot reach", () => {
     const at = Date.parse(NOW);
     expect(limitFromText("You've hit your 5-hour limit · resets 3pm (Europe/Berlin)", at)).toEqual({
