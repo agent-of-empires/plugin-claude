@@ -9,13 +9,22 @@
 import { isObject } from "../proxy-sdk/envelope.js";
 import { LineSplitter, splitDelimiter } from "../proxy-sdk/lines.js";
 
+/** Core ends a prompt whose response never came once its accounting is followed by this much silence (`SILENT_ORPHAN_FAST_GRACE_DEFAULT`). */
+const LOST_RESPONSE_MS = 20_000;
+
 export class LoadWindow {
   /** JSON-RPC id of each `session/load` that has no response yet, to its session id. */
   private readonly pending = new Map<string, string>();
   /** The same for each `session/prompt`. */
   private readonly prompts = new Map<string, string>();
+  /** When each session's latest frame came, if that was a turn's accounting. */
+  private readonly accounted = new Map<string, number>();
+  /** Sessions whose open prompt core has ended without a response. */
+  private readonly lost = new Set<string>();
   /** Called with the session when one of its prompts opens or ends. */
   onPromptChange: (sessionId: string) => void = () => undefined;
+
+  constructor(private readonly now: () => number = Date.now) {}
 
   /** One client-to-agent line, without its delimiter. */
   onClientLine(line: string): void {
@@ -34,6 +43,14 @@ export class LoadWindow {
       if (msg.method === "session/load") {
         this.pending.set(JSON.stringify(id), sessionId);
       } else {
+        // Core sends one prompt at a time (it steers with another method), so an older one is over.
+        for (const [older, prompted] of this.prompts) {
+          if (prompted === sessionId) {
+            this.prompts.delete(older);
+          }
+        }
+        this.accounted.delete(sessionId);
+        this.lost.delete(sessionId);
         this.prompts.set(JSON.stringify(id), sessionId);
         this.onPromptChange(sessionId);
       }
@@ -42,6 +59,18 @@ export class LoadWindow {
 
   /** One agent-to-client message: a response (no `method`) closes the window of its id. */
   onAgentFrame(value: Record<string, unknown>): void {
+    if (value.method === "session/update" && isObject(value.params) && typeof value.params.sessionId === "string") {
+      const { sessionId, update } = value.params;
+      const now = this.now();
+      if (now - (this.accounted.get(sessionId) ?? now) >= LOST_RESPONSE_MS) {
+        this.lost.add(sessionId);
+      }
+      if (isObject(update) && update.sessionUpdate === "usage_update" && update.cost != null) {
+        this.accounted.set(sessionId, now);
+      } else {
+        this.accounted.delete(sessionId);
+      }
+    }
     if (value.method === undefined && value.id !== undefined) {
       const id = JSON.stringify(value.id);
       this.pending.delete(id);
@@ -57,9 +86,9 @@ export class LoadWindow {
     return [...this.pending.values()].includes(sessionId);
   }
 
-  /** The id of the session's latest open prompt, or null while nobody prompted it. */
+  /** The id of the session's open prompt, or null while nobody prompted it. */
   openPrompt(sessionId: string): string | null {
-    return [...this.prompts].reverse().find(([, prompted]) => prompted === sessionId)?.[0] ?? null;
+    return this.lost.has(sessionId) ? null : ([...this.prompts].find(([, prompted]) => prompted === sessionId)?.[0] ?? null);
   }
 }
 

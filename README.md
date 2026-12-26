@@ -58,7 +58,7 @@ drops its own tailer.
   `_meta.aoe` lifecycle primitives, and task ends and workflow progress are read from
   Claude's transcript under `CLAUDE_CONFIG_DIR` (else `~/.claude`), or inside the
   container for a sandbox launch. A wakeup carries a lease until its wake time, plus 30
-  minutes while its prompt is still open (at most an hour in all), or until a prompt of
+  minutes while its prompt is still open (renewed past an hour), or until a prompt of
   its session opens or ends before that; core refuses a conversation reset while it is
   held. A `usage_update` that carries `_claude/rateLimit` becomes `rate_limit`, and a
   `session/prompt` error with a known `errorKind`, or a missing login, becomes a

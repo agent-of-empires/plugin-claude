@@ -84,8 +84,8 @@ describe("a limit that comes only as text", () => {
   const report = (status: string, rateLimitType: string, resetsAt = SECS) => usage({ "_claude/rateLimit": { status, rateLimitType, resetsAt } });
 
   const setup = () => {
-    const window = new LoadWindow();
     let clock = NOW;
+    const window = new LoadWindow(() => clock);
     const wait = (ms: number) => (clock += ms);
     const interpret = createRateLimit(new TurnLimits(window, () => clock));
     const sent = (...frames: Frame[]) => frames.flatMap((f) => interpret(f)).map((e) => {
@@ -94,7 +94,7 @@ describe("a limit that comes only as text", () => {
       });
     const prompt = (id: number) => window.onClientLine(JSON.stringify({ jsonrpc: "2.0", id, method: "session/prompt", params: { sessionId: "s1", prompt: [] } }));
     const answer = (id: number) => window.onAgentFrame({ jsonrpc: "2.0", id, result: { stopReason: "end_turn" } });
-    return { interpret, sent, prompt, answer, wait };
+    return { interpret, sent, prompt, answer, window, wait };
   };
 
   it("sends the window on an ephemeral frame, also when the sentence comes in chunks", () => {
@@ -161,6 +161,17 @@ describe("a limit that comes only as text", () => {
     expect(sent(text(NOTICE), done, text(NOTICE))).toEqual([]);
     answer(1);
     expect(sent(text(NOTICE))).toEqual([REJECTED]);
+  });
+
+  it("reads the text again after a prompt whose response never came", () => {
+    const { sent, prompt, window, wait } = setup();
+    prompt(1);
+    expect(sent(text("Working."), done)).toEqual([]);
+    window.onAgentFrame(done.value);
+    wait(20_000);
+    const next = text(NOTICE);
+    window.onAgentFrame(next.value);
+    expect(sent(next)).toEqual([REJECTED]);
   });
 
   it("lets a reported rejection win over the text", () => {

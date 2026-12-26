@@ -70,12 +70,22 @@ export function createClaudeLifecycle(tracker: Tracker, now: () => number = Date
   const cover = (sessionId: string, pending: Map<string, number>): LeaseOp => {
     // Core keys leases by id alone, across sessions.
     const lease = { id: `wakeup:${sessionId}`, kind: "task" } as const;
-    // ponytail: one lease lasts an hour at most, so a wake more than 30 minutes away gets less than the full grace; renew it if that matters.
     const grace = loadWindow?.openPrompt(sessionId) != null ? PROMPT_GRACE_MS : 0;
     const left = Math.max(...pending.values()) + grace - now();
     if (left < 0) {
       wakes.delete(sessionId);
       return { ...lease, op: "release" };
+    }
+    if (left > LEASE_TTL_MAX_MS) {
+      // One lease lasts an hour at most, so it is renewed once the rest fits in one.
+      setTimeout(
+        () => {
+          if (wakes.get(sessionId) === pending) {
+            tracker.send(leaseFrame(sessionId, pending));
+          }
+        },
+        Math.min(left - LEASE_TTL_MAX_MS, PROMPT_GRACE_MS),
+      ).unref();
     }
     return { ...lease, op: "acquire", ttl_ms: Math.min(Math.max(1, Math.ceil(left)), LEASE_TTL_MAX_MS) };
   };

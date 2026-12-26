@@ -239,6 +239,32 @@ describe("claude lifecycle interpreter", () => {
       live.dispose();
     });
 
+    it("renews the lease of a wake in an open prompt that needs more than an hour", () => {
+      vi.setSystemTime(NOW);
+      const sent: Emission[] = [];
+      const live = new Tracker({ files, emit: (e) => sent.push(e) });
+      const window = new LoadWindow();
+      interpret = createClaudeLifecycle(live, Date.now, window);
+      const prompt = (id: number) => window.onClientLine(JSON.stringify({ jsonrpc: "2.0", id, method: "session/prompt", params: { sessionId: SESSION, prompt: [] } }));
+      const acquired = { id: `wakeup:${SESSION}`, kind: "task", op: "acquire", ttl_ms: 3_600_000 };
+      prompt(1);
+      expect(only(call("a", "ScheduleWakeup", { delaySeconds: 3600 })).aoe.lease).toEqual(acquired);
+      vi.advanceTimersByTime(1_799_999);
+      expect(sent).toEqual([]);
+      vi.advanceTimersByTime(1);
+      expect(sent.splice(0).map((e) => expectValid(e))).toMatchObject([{ ephemeral: true, lease: acquired }]);
+      vi.advanceTimersByTime(7_200_000);
+      expect(sent).toEqual([]);
+
+      // A lease that was released is not taken again.
+      only(call("b", "ScheduleWakeup", { delaySeconds: 3600 }));
+      prompt(2);
+      expect(sent.splice(0).map((e) => expectValid(e).lease)).toMatchObject([{ op: "release" }]);
+      vi.advanceTimersByTime(7_200_000);
+      expect(sent).toEqual([]);
+      live.dispose();
+    });
+
     it("drops a failed call's wake from the lease", () => {
       const failed = (id: string, extra = {}) => interpret(frame({ sessionUpdate: "tool_call_update", toolCallId: id, status: "failed", ...extra }));
       only(call("a", "ScheduleWakeup", { delaySeconds: 600 }));
