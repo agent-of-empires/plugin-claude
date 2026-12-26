@@ -192,12 +192,6 @@ describe("claude tool-call interpreter", () => {
   });
 
   describe("frames it must ignore", () => {
-    it("emits nothing for a request-shaped session/update (it has an id)", () => {
-      const f = toolCall({ title: "Read", _meta: { claudeCode: { parentToolUseId: "p" } } });
-      const value = { ...f.value, id: 9 };
-      expect(interpret({ value, raw: Buffer.from(JSON.stringify(value)) })).toEqual([]);
-    });
-
     it("emits nothing while the session is loading", () => {
       const loadWindow = new LoadWindow();
       const loading = createClaudeToolCalls(loadWindow);

@@ -61,6 +61,30 @@ describe("anchors", () => {
     expect(h.lines()).toHaveLength(6 + 3);
   });
 
+  it("runs interpreters on counted session/update frames, responses and other methods only", async () => {
+    const file = join(tempDir(), "out.ndjson");
+    const params = { sessionId: "s1", update: { sessionUpdate: "tool_call" } };
+    const counted = { jsonrpc: "2.0", method: "session/update", params };
+    const response = { jsonrpc: "2.0", id: 5, result: {} };
+    const other = { jsonrpc: "2.0", id: 6, method: "session/request_permission", params };
+    const uncounted = [
+      { ...counted, id: 7 }, // request-shaped
+      { jsonrpc: "2.0", method: "session/update", params: { sessionId: "s1" } }, // no update
+    ];
+    writeFileSync(file, [...uncounted, counted, response, other].map((v) => JSON.stringify(v)).join("\n") + "\n");
+    const seen: unknown[] = [];
+    const spy: Interpreter = ({ value }) => {
+      seen.push(value);
+      return [];
+    };
+    const h = start(["emit", file, "0"], { interpreters: [spy] });
+    h.input.end();
+    await h.done;
+
+    expect(seen).toEqual([counted, response, other]);
+    expect(h.lines()).toHaveLength(5);
+  });
+
   it("rejects an interpreter that supplies key or after_adapter_sequence", async () => {
     const file = join(tempDir(), "out.ndjson");
     writeFileSync(file, update("tool_call") + "\n");

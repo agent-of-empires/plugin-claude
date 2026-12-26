@@ -468,6 +468,8 @@ export class Proxy {
   private agentLine(line: Buffer): void {
     const value = parse(line);
     let out = line;
+    // A session/update that takes no number must not anchor an emission, so no interpreter sees it.
+    let uncounted = false;
     if (value) {
       const vetted = this.vet(line, value);
       if (!vetted) {
@@ -487,6 +489,8 @@ export class Proxy {
         }
         if (forwarded.id == null && sessionUpdateOf(forwarded.params) !== undefined) {
           this.adapterCount += 1;
+        } else {
+          uncounted = true;
         }
       } else if (!("method" in value)) {
         const key = idKey(value.id);
@@ -508,7 +512,7 @@ export class Proxy {
       out = vetted;
     }
     this.writeToWorker(out);
-    if (!value) {
+    if (!value || uncounted) {
       return;
     }
     const raw = Buffer.from(splitDelimiter(line).body);
