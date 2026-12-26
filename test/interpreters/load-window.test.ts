@@ -59,22 +59,6 @@ describe("LoadWindow", () => {
     expect(window.openPrompt("s2")).toBe("2");
   });
 
-  it("counts a prompt too long to read for every session until a prompt it does not know ends", () => {
-    const window = new LoadWindow();
-    window.onClientLine(load(1, "s1", "session/prompt"));
-    window.onLongLine();
-    expect(window.openPrompt("s1")).toBe("1");
-    expect(window.openPrompt("s2")).toBe("unread");
-    window.onAgentFrame({ jsonrpc: "2.0", id: 1, result: { stopReason: "end_turn" } });
-    window.onAgentFrame({ jsonrpc: "2.0", id: 2, result: {} });
-    expect(window.openPrompt("s1")).toBe("unread");
-    window.onAgentFrame({ jsonrpc: "2.0", id: 3, result: { stopReason: "end_turn" } });
-    expect(window.openPrompt("s1")).toBeNull();
-    window.onLongLine();
-    window.onAgentFrame({ jsonrpc: "2.0", id: 4, error: { code: -32603, message: "limit" } });
-    expect(window.openPrompt("s1")).toBeNull();
-  });
-
   it("ignores other methods, mentions of session/load, and malformed lines", () => {
     const window = new LoadWindow();
     for (const line of [
@@ -108,32 +92,21 @@ describe("sniffLines", () => {
     expect(collect([Buffer.from('{"c"'), Buffer.from(":3}\n")])).toEqual(['{"c":3}']);
   });
 
-  it("skips a line that is too long, and reads the next", () => {
+  it("reads a line of any size", () => {
     const huge = Buffer.alloc(2 * 1024 * 1024, 0x61);
-    expect(collect([huge.subarray(0, 1024 * 1024), huge.subarray(1024 * 1024), Buffer.from("\nnext\n")])).toEqual(["next"]);
+    expect(collect([huge.subarray(0, 1024 * 1024), huge.subarray(1024 * 1024), Buffer.from("\nnext\n")])).toEqual([huge.toString(), "next"]);
   });
 
-  it("applies the size limit whichever chunk holds the newline", () => {
-    const body = Buffer.alloc(1024 * 1024, 0x61);
-    expect(collect([body, Buffer.from("a\nnext\n")])).toEqual(["next"]);
-    expect(collect([Buffer.concat([body, Buffer.from("a")]), Buffer.from("\nnext\n")])).toEqual(["next"]);
-    expect(collect([body, Buffer.from("\nnext\n")])).toEqual([body.toString(), "next"]);
-  });
-
-  it("reports each line that is too long once", () => {
-    const long = Buffer.alloc(1024 * 1024 + 1, 0x61);
-    let reports = 0;
-    const push = sniffLines(
-      () => undefined,
-      () => reports++,
-    );
-    push(Buffer.concat([long, Buffer.from("\nnext\n")]));
-    expect(reports).toBe(1);
-    push(long);
-    push(long);
-    expect(reports).toBe(2);
-    push(Buffer.from("\nnext\n"));
-    expect(reports).toBe(2);
+  it("tells a large prompt from a large steering message", () => {
+    const window = new LoadWindow();
+    const push = sniffLines((l) => window.onClientLine(l));
+    const large = (id: number, method: string) => push(Buffer.from(JSON.stringify({ jsonrpc: "2.0", id, method, params: { prompt: [{ type: "image", data: "a".repeat(1_100_000) }], sessionId: "s1" } }) + "\n"));
+    large(1, "_session/steering");
+    expect(window.openPrompt("s1")).toBeNull();
+    large(2, "session/prompt");
+    expect(window.openPrompt("s1")).toBe("2");
+    window.onAgentFrame({ jsonrpc: "2.0", id: 2, result: { stopReason: "end_turn" } });
+    expect(window.openPrompt("s1")).toBeNull();
   });
 
   it("finds a session/load fed in small pieces and with the window state", () => {

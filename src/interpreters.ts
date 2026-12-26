@@ -52,10 +52,7 @@ export function buildInterpreters(
   // A session/load makes the adapter replay old tool calls, which must not start anything. This
   // listener runs before the proxy's own on the same stdin and changes nothing about the relay.
   const loadWindow = new LoadWindow();
-  const sniff = sniffLines(
-    (line) => loadWindow.onClientLine(line),
-    () => loadWindow.onLongLine(),
-  );
+  const sniff = sniffLines((line) => loadWindow.onClientLine(line));
   process.stdin.on("data", sniff);
   const limits = new TurnLimits(loadWindow);
   return {

@@ -62,9 +62,9 @@ drops its own tailer.
   refuses a conversation reset while it is held. A `usage_update` that carries
   `_claude/rateLimit` becomes `rate_limit`, and a `session/prompt` error with a known
   `errorKind`, or a missing login, becomes a `turn_error` sent just before that error.
-  Both ride on `ephemeral` frames. A limit's reset time is also read from Claude's text:
-  from a `rate_limit` error's message, and from a turn nobody prompted whose whole output
-  is one limit sentence. A sentence with no time and zone parks nothing
+  Both ride on `ephemeral` frames. A `rate_limit` error also carries its reset time, from
+  its quota report or its message. A reset time is also read from a turn nobody prompted
+  whose whole output is one limit sentence. A sentence with no time and zone parks nothing
   (agent-of-empires#8047). The flag is off by default because core still parses Claude's
   own `_meta` on a proxied stream and would emit each of these twice. The flag goes away
   once core gates both that parsing and `spawn_task_tailer` on `is_proxied()`.

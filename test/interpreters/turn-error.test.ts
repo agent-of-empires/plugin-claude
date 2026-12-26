@@ -103,6 +103,18 @@ describe("turn_error interpreter", () => {
       expect(createTurnError(new TurnLimits(undefined, () => NOW))({ sessionId: "s1", error: err(`${PROSE}: {"errorKind":"rate_limit"}`) })[0].aoe.rate_limit?.window).toBe("five_hour");
     });
 
+    it("comes from the error's own quota report before its prose", () => {
+      const reset = (rateLimit: unknown, message = PROSE) =>
+        createTurnError(new TurnLimits(undefined, () => NOW))({ sessionId: "s1", error: err(message, { errorKind: "rate_limit", rateLimit }) }).map((e) => (expectValid(e).rate_limit as { resets_at: string } | undefined)?.resets_at)[0];
+      const resetsAt = NOW / 1000 + 7200;
+      expect(reset({ status: "rejected", rateLimitType: "five_hour", resetsAt }, "You've hit your limit")).toBe("2026-11-16T12:00:00.000Z");
+      expect(reset({ status: "rejected", resetsAt })).toBe("2026-11-16T12:00:00.000Z");
+      // One that names no closed window leaves the prose to read.
+      for (const report of [{ status: "allowed", resetsAt }, { status: "rejected" }, { status: "rejected", resetsAt: 1 }, { status: "rejected", resetsAt, overageStatus: "allowed" }, "x"]) {
+        expect(reset(report), JSON.stringify(report)).toBe("2026-11-16T13:00:00.000Z");
+      }
+    });
+
     it("is left out for another kind, and for prose that names none", () => {
       const { fail } = setup();
       expect(fail(PROSE, "billing_error")).not.toHaveProperty("rate_limit");

@@ -12,12 +12,13 @@
 // only before the error response, so it rides on an ephemeral frame queued ahead of it.
 //
 // The primitive has no reset time, and core no longer reads one from the text. So a `rate_limit`
-// error whose prose names its reset also carries that window, unless Claude reported one already.
+// error also carries its window, unless Claude reported one already: from the quota report in its
+// `data.rateLimit` (a turn refused before its first usage sends no other), else from its prose.
 
 import { isObject } from "../proxy-sdk/envelope.js";
 import { limitFromText } from "./limit-text.js";
-import { TurnLimits } from "./rate-limit.js";
-import type { Emission, PromptErrorInterpreter, PromptFailure, TurnError, TurnErrorKind } from "../proxy-sdk/index.js";
+import { rateLimitOf, TurnLimits } from "./rate-limit.js";
+import type { Emission, PromptErrorInterpreter, PromptFailure, RateLimit, TurnError, TurnErrorKind } from "../proxy-sdk/index.js";
 
 /** ACP's `AUTH_REQUIRED` error code. */
 const AUTH_REQUIRED = -32000;
@@ -68,13 +69,22 @@ export function turnErrorOf(error: Record<string, unknown>): TurnError | null {
   return split && kind ? { kind, message: split.prose } : null;
 }
 
+/** The closed window a `rate_limit` error names, or null when it gives no future reset. */
+function windowOf(error: Record<string, unknown>, message: string, now: number): RateLimit | null {
+  const report = isObject(error.data) ? rateLimitOf(error.data.rateLimit) : null;
+  if (report?.status === "rejected" && report.overage !== "allowed" && report.resets_at && Date.parse(report.resets_at) > now) {
+    return report;
+  }
+  return limitFromText(message, now);
+}
+
 export function createTurnError(limits: TurnLimits = new TurnLimits()): PromptErrorInterpreter {
   return ({ sessionId, error }: PromptFailure): Emission[] => {
     const turnError = turnErrorOf(error);
     if (!turnError) {
       return [];
     }
-    const window = turnError.kind === "rate_limit" && !limits.reported(sessionId) ? limitFromText(turnError.message ?? "", limits.now()) : null;
+    const window = turnError.kind === "rate_limit" && !limits.reported(sessionId) ? windowOf(error, turnError.message ?? "", limits.now()) : null;
     return [
       {
         sessionId,

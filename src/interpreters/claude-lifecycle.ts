@@ -82,6 +82,13 @@ export function createClaudeLifecycle(tracker: Tracker, now: () => number = Date
     return { ...lease, op: "acquire", ttl_ms: Math.min(Math.max(1, Math.ceil(left)), LEASE_TTL_MAX_MS) };
   };
 
+  /** A lease with no wakeup. Core would read a plain update after a turn has ended as the start of a new one, and skips an ephemeral one. */
+  const leaseFrame = (sessionId: string, pending: Map<string, Wake>): Emission => ({
+    sessionId,
+    update: { sessionUpdate: "agent_message_chunk", content: { type: "text", text: "" } },
+    aoe: { ephemeral: true, lease: cover(sessionId, pending) },
+  });
+
   /**
    * A wake set in a prompt is covered only until that prompt ends, as core did it: a live lease
    * also holds open any later turn that nobody prompted. One set in such a turn stays covered.
@@ -93,7 +100,7 @@ export function createClaudeLifecycle(tracker: Tracker, now: () => number = Date
         return [];
       }
       ended.forEach((toolCallId) => pending.delete(toolCallId));
-      return [{ sessionId, update: carrier(ended[0]), aoe: { lease: cover(sessionId, pending) } }];
+      return [leaseFrame(sessionId, pending)];
     });
 
   return (frame: Frame): Emission[] => {
@@ -127,7 +134,7 @@ export function createClaudeLifecycle(tracker: Tracker, now: () => number = Date
     if (update.status === "failed") {
       const pending = wakes.get(sessionId);
       if (pending?.delete(toolCallId)) {
-        return out({ lease: cover(sessionId, pending) });
+        return [leaseFrame(sessionId, pending)];
       }
     }
     const raw = update.rawInput;
@@ -137,7 +144,7 @@ export function createClaudeLifecycle(tracker: Tracker, now: () => number = Date
       const mark = `${tool}:${toolCallId}`;
       if (tool === "ScheduleWakeup" && raw.stop === true) {
         // Ends the loop: Claude cancels its pending wakes.
-        return wakes.has(sessionId) ? out({ lease: cover(sessionId, new Map()) }) : [];
+        return wakes.has(sessionId) ? [leaseFrame(sessionId, new Map())] : [];
       }
       if (tool === "ScheduleWakeup" && !armed.has(mark) && update.status !== "failed") {
         const secs = delaySeconds(raw);

@@ -203,7 +203,12 @@ describe("claude lifecycle interpreter", () => {
       const prompt = (id: number) => window.onClientLine(JSON.stringify({ jsonrpc: "2.0", id, method: "session/prompt", params: { sessionId: SESSION, prompt: [] } }));
       const answer = (id: number) => {
         const value = { jsonrpc: "2.0", id, result: { stopReason: "end_turn" } };
-        return interpret({ value, raw: Buffer.from(JSON.stringify(value)) }).map((e) => expectValid(e).lease);
+        return interpret({ value, raw: Buffer.from(JSON.stringify(value)) }).map((e) => {
+          // Core starts a turn on a plain update that arrives after the prompt has ended.
+          expect(e.update.sessionUpdate).toBe("agent_message_chunk");
+          expect(e.aoe.ephemeral).toBe(true);
+          return expectValid(e).lease;
+        });
       };
       const lease = { id: `wakeup:${SESSION}`, kind: "task" };
       prompt(1);
