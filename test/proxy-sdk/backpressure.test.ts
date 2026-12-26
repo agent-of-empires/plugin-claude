@@ -36,11 +36,13 @@ describe("backpressure", () => {
     // so wait for the stall itself: progress above 0 that holds for 200 ms.
     let stalled = 0;
     let previous = -1;
-    while (stalled === 0 || stalled !== previous) {
+    for (let i = 0; i < 100 && (stalled === 0 || stalled !== previous); i += 1) {
       previous = stalled;
       await new Promise((r) => setTimeout(r, 200));
       stalled = existsSync(progress) ? Number(readFileSync(progress, "utf8")) : 0;
     }
+    expect(stalled).toBeGreaterThan(0);
+    expect(stalled).toBe(previous);
     expect(stalled).toBeLessThan(TOTAL / 2);
 
     open = true;
