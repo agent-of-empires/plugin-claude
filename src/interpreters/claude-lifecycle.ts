@@ -65,15 +65,14 @@ export function createClaudeLifecycle(tracker: Tracker, now: () => number = Date
   const armed = new Map<string, true>();
   /** Each session's pending wake times by tool call. Core arms no watchdog for a claimed wakeup, so a lease covers them. */
   const wakes = new Map<string, Map<string, number>>();
-  /** Each session's timer that renews its lease. */
-  const renewals = new Map<string, ReturnType<typeof setTimeout>>();
+  /** The wakes each stop call cancelled, in case that call fails later. */
+  const stopped = new Map<string, { sessionId: string; pending: Map<string, number> }>();
 
   /** The session's lease until its latest pending wake (plus the grace), which expires on its own, or its release when none is left. */
   const cover = (sessionId: string, pending: Map<string, number>): LeaseOp => {
-    clearTimeout(renewals.get(sessionId));
-    renewals.delete(sessionId);
     // Core keys leases by id alone, across sessions.
     const lease = { id: `wakeup:${sessionId}`, kind: "task" } as const;
+    tracker.cancel(lease.id);
     const grace = loadWindow?.openPrompt(sessionId) != null ? PROMPT_GRACE_MS : 0;
     const left = Math.max(...pending.values()) + grace - now();
     if (left < 0) {
@@ -82,9 +81,7 @@ export function createClaudeLifecycle(tracker: Tracker, now: () => number = Date
     }
     if (left > LEASE_TTL_MAX_MS) {
       // One lease lasts an hour at most, so it is renewed once the rest fits in one.
-      const timer = setTimeout(() => tracker.send(leaseFrame(sessionId, pending)), Math.min(left - LEASE_TTL_MAX_MS, PROMPT_GRACE_MS));
-      timer.unref();
-      renewals.set(sessionId, timer);
+      tracker.schedule(lease.id, Math.min(left - LEASE_TTL_MAX_MS, PROMPT_GRACE_MS), () => tracker.send(leaseFrame(sessionId, pending)));
     }
     return { ...lease, op: "acquire", ttl_ms: Math.min(Math.max(1, Math.ceil(left)), LEASE_TTL_MAX_MS) };
   };
@@ -101,6 +98,11 @@ export function createClaudeLifecycle(tracker: Tracker, now: () => number = Date
   // does not wait for an agent frame, since a hung prompt sends none.
   if (loadWindow) {
     loadWindow.onPromptChange = (sessionId) => {
+      for (const [id, stop] of stopped) {
+        if (stop.sessionId === sessionId) {
+          stopped.delete(id);
+        }
+      }
       if (wakes.has(sessionId)) {
         tracker.send(leaseFrame(sessionId, new Map()));
       }
@@ -133,6 +135,17 @@ export function createClaudeLifecycle(tracker: Tracker, now: () => number = Date
       remember(titles, toolCallId, title);
     }
     if (update.status === "failed") {
+      for (const stop of stopped.values()) {
+        stop.pending.delete(toolCallId);
+      }
+      const stop = stopped.get(toolCallId);
+      if (stop) {
+        // The wakes it was to cancel are still pending.
+        stopped.delete(toolCallId);
+        const restored = new Map([...stop.pending, ...(wakes.get(sessionId) ?? [])]);
+        remember(wakes, sessionId, restored);
+        return [leaseFrame(sessionId, restored)];
+      }
       const pending = wakes.get(sessionId);
       if (pending?.delete(toolCallId)) {
         return [leaseFrame(sessionId, pending)];
@@ -145,7 +158,12 @@ export function createClaudeLifecycle(tracker: Tracker, now: () => number = Date
       const mark = `${tool}:${toolCallId}`;
       if (tool === "ScheduleWakeup" && raw.stop === true && update.status !== "failed") {
         // Ends the loop: Claude cancels its pending wakes.
-        return wakes.has(sessionId) ? [leaseFrame(sessionId, new Map())] : [];
+        const pending = wakes.get(sessionId);
+        if (!pending) {
+          return [];
+        }
+        remember(stopped, toolCallId, { sessionId, pending });
+        return [leaseFrame(sessionId, new Map())];
       }
       if (tool === "ScheduleWakeup" && !armed.has(mark) && update.status !== "failed") {
         const secs = delaySeconds(raw);

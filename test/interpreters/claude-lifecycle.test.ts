@@ -198,6 +198,35 @@ describe("claude lifecycle interpreter", () => {
       expect(only(call("c", "ScheduleWakeup", { delaySeconds: 60 })).aoe.lease?.ttl_ms).toBe(60_000);
     });
 
+    it("takes the lease again when a stop call fails later", () => {
+      const window = new LoadWindow();
+      interpret = createClaudeLifecycle(tracker, () => NOW, window);
+      const update = (id: string, status: string) => interpret(frame({ sessionUpdate: "tool_call_update", toolCallId: id, status })).map((e) => expectValid(e).lease);
+      const stop = (id: string) => interpret(call(id, "ScheduleWakeup", { stop: true })).map((e) => expectValid(e).lease);
+      const release = { id: `wakeup:${SESSION}`, kind: "task", op: "release" };
+      const held = (ttl_ms: number) => ({ id: `wakeup:${SESSION}`, kind: "task", op: "acquire", ttl_ms });
+
+      only(call("a", "ScheduleWakeup", { delaySeconds: 600 }));
+      only(call("b", "ScheduleWakeup", { delaySeconds: 900 }));
+      expect(stop("s1")).toEqual([release]);
+      // A second stop finds nothing to cancel, so its failure restores nothing.
+      expect(stop("s2")).toEqual([]);
+      expect(update("s2", "failed")).toEqual([]);
+      only(call("c", "ScheduleWakeup", { delaySeconds: 60 }));
+      // A wake that failed itself does not come back.
+      expect(update("b", "failed")).toEqual([]);
+      expect(update("s1", "failed")).toEqual([held(600_000)]);
+      expect(update("s1", "failed")).toEqual([]);
+
+      // A stop that worked keeps the lease released, and so does a prompt that opened since.
+      expect(stop("s3")).toEqual([release]);
+      expect(update("s3", "completed")).toEqual([]);
+      only(call("d", "ScheduleWakeup", { delaySeconds: 60 }));
+      expect(stop("s4")).toEqual([release]);
+      window.onClientLine(JSON.stringify({ jsonrpc: "2.0", id: 1, method: "session/prompt", params: { sessionId: SESSION, prompt: [] } }));
+      expect(update("s4", "failed")).toEqual([]);
+    });
+
     it("releases the lease as soon as a prompt opens or ends", () => {
       const sent: Emission[] = [];
       const live = new Tracker({ files, emit: (e) => sent.push(e) });
@@ -266,7 +295,12 @@ describe("claude lifecycle interpreter", () => {
       expect(sent.splice(0).map((e) => expectValid(e).lease)).toMatchObject([{ op: "release" }]);
       vi.advanceTimersByTime(7_200_000);
       expect(sent).toEqual([]);
+
+      // Nor is one whose interpreters are disposed.
+      only(call("e", "ScheduleWakeup", { delaySeconds: 3600 }));
+      expect(vi.getTimerCount()).toBe(1);
       live.dispose();
+      expect(vi.getTimerCount()).toBe(0);
     });
 
     it("drops a failed call's wake from the lease", () => {
