@@ -10,7 +10,8 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { type AoeSandbox, approveHooks, cleanupAoe, ensureAoe, install, makeSandbox, makeThrowawayHome, teardownSandbox } from "./aoe";
 
 const adapterScript = path.resolve(import.meta.dirname, "../fixtures/subagent-adapter.mjs");
-const noBrowser = process.platform !== "linux";
+// The dashboard is checked on Linux only; macOS CI installs no browser.
+const dashboard = process.platform === "linux";
 
 interface Event {
   SessionNotice?: { title: string; key?: string };
@@ -135,7 +136,7 @@ describe("a subagent behind claude-proxy", () => {
     if (removed) expect(removed.status, `${removed.stdout}\n${removed.stderr}`).toBe(0);
   });
 
-  it("links the child session and its tool call to the Agent card", async () => {
+  it("links the child and its Read to the Agent card, shown running on Linux", async () => {
     const seen = await waitForEvents("the child's completed Read", (all) =>
       all.some((event) => event.ToolCallCompleted?.tool_call_id === "child-read-1"),
     );
@@ -152,9 +153,8 @@ describe("a subagent behind claude-proxy", () => {
     expect(child, detail).toMatchObject({ title: "Explore", parent_tool_call_id: "toolu_agent_1" });
     const read = seen.find((event) => event.ToolCallStarted?.tool_call.id === "child-read-1")?.ToolCallStarted?.tool_call;
     expect(read?.parent_tool_call_id, detail).toBe("toolu_agent_1");
-  });
 
-  it.skipIf(noBrowser)("shows the running child and its Read in the dashboard", async () => {
+    if (!dashboard) return;
     browser = await chromium.launch();
     page = await browser.newPage();
     await page.goto(`http://127.0.0.1:${port}/session/${encodeURIComponent(session)}`);
@@ -166,7 +166,7 @@ describe("a subagent behind claude-proxy", () => {
     });
   });
 
-  it("completes the card on the child's reply and records the idle child", async () => {
+  it("completes the card on the child's reply and records the idle child, shown done on Linux", async () => {
     fs.writeFileSync(release, "");
     await waitForEvents(
       "the completed Agent card and the idle child",
@@ -176,9 +176,8 @@ describe("a subagent behind claude-proxy", () => {
           (event) => event.SubagentUpdated?.subagent.session_id === "child-1" && event.SubagentUpdated.subagent.stop_reason === "end_turn",
         ),
     );
-  });
 
-  it.skipIf(noBrowser)("shows the child as done in the dashboard", async () => {
+    if (!dashboard) return;
     await onPage(async (card) => {
       await card.locator("button[aria-expanded]").first().filter({ hasText: "done" }).waitFor();
     });
