@@ -172,7 +172,9 @@ describe("a subagent behind claude-proxy", () => {
       "the completed Agent card and the idle child",
       (all) =>
         all.some((event) => event.ToolCallCompleted?.tool_call_id === "toolu_agent_1") &&
-        all.some((event) => event.SubagentUpdated?.subagent.stop_reason === "end_turn"),
+        all.some(
+          (event) => event.SubagentUpdated?.subagent.session_id === "child-1" && event.SubagentUpdated.subagent.stop_reason === "end_turn",
+        ),
     );
   });
 
