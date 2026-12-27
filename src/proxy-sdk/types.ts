@@ -123,11 +123,16 @@ export interface Frame {
   raw: Buffer;
 }
 
+/** Primitives to put on the source frame itself instead of emitting a second one. Only a counted `session/update` takes them. */
+export interface Annotation {
+  annotate: AoePrimitives;
+}
+
 /**
- * Sync and pure: emissions are queued after the source frame, in registration order. Runs on every
- * parsed adapter line except a `session/update` the SDK does not count (see the README).
+ * Sync and pure: annotations go on the source frame and emissions are queued after it, in registration
+ * order. Runs on every parsed adapter line except a `session/update` the SDK does not count (see the README).
  */
-export type Interpreter = (frame: Frame) => Emission[];
+export type Interpreter = (frame: Frame) => Array<Emission | Annotation>;
 
 /** An adapter's JSON-RPC error response to a client `session/prompt`. */
 export interface PromptFailure {
