@@ -220,15 +220,19 @@ describe("claude tool-call interpreter", () => {
   });
 
   describe("frames it must ignore", () => {
-    it("emits nothing while the session is loading", () => {
+    it("annotates passive tool calls and leaves updates alone while the session is loading", () => {
       const loadWindow = new LoadWindow();
       const loading = createClaudeToolCalls(loadWindow);
       loadWindow.onClientLine(JSON.stringify({ jsonrpc: "2.0", id: 5, method: "session/load", params: { sessionId: SESSION } }));
-      const replay = toolCall({ title: "Read", _meta: { claudeCode: { parentToolUseId: "p" } } });
-      expect(loading(replay)).toEqual([]);
+      const replay = toolCall({ title: "Read", content: [{ type: "content", content: { type: "text", text: "old replay" } }], _meta: { claudeCode: { parentToolUseId: "p" } } });
+      expect(loading(replay)).toEqual([{ annotate: { parent_tool_call: "p" } }]);
+      expect(loading(toolCall({ title: "memory_recall", _meta: { claudeCode: { toolName: "memory_recall" } } }))).toEqual([{ annotate: { memory_recall: { mode: "recall" } } }]);
+      expect(loading(toolUpdate({ _meta: { claudeCode: { toolResponse: { type: "create", filePath: "/notes.md", content: "saved" } } } }))).toEqual([]);
       expect(loading(toolUpdate({ toolCallId: "tc-1-heartbeat-1" }))).toEqual([]);
       expect(loading(toolCall({ title: "Read", _meta: { claudeCode: { parentToolUseId: "p" } } }, "other"))).toHaveLength(1);
       loading({ value: { jsonrpc: "2.0", id: 5, result: {} }, raw: Buffer.from("{}") });
+      const diff = toolUpdate({ _meta: { claudeCode: { toolResponse: { type: "create", filePath: "/notes.md", content: "live" } } } });
+      expect(emissionsOf(loading(diff))[0].update.content).toEqual([{ type: "diff", path: "/notes.md", newText: "live" }]);
       expect(loading(replay)).toHaveLength(1);
     });
 

@@ -1,8 +1,8 @@
 // The window in which claude-agent-acp replays a session: from the client's
 // `session/load` request until the agent's response to it. The replayed tool calls
-// are old, so they must not arm wakeups or monitors or open tasks (core drops them
-// too). The interpreters see only agent frames, so the request is sniffed on the
-// client side by `sniffLines`, which changes nothing about the relay.
+// are old, so they must not arm wakeups or monitors or open tasks. A seeded
+// history load can still keep their passive tool-call annotations. The request
+// is sniffed on the client side by `sniffLines`, which changes nothing about the relay.
 
 import { isObject } from "../proxy-sdk/envelope.js";
 

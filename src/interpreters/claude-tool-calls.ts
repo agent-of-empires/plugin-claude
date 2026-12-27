@@ -110,8 +110,9 @@ function writeDiff(retained: unknown[], claude: Record<string, unknown> | null):
 }
 
 /**
- * Pure and sync. While `loadWindow` says a session is loading, its frames are a
- * replay of old tool calls and emit nothing (core drops them too).
+ * Pure and sync. A seeded history load keeps replayed tool calls, so annotate
+ * them without caching their content or synthesizing extra updates. Core still
+ * extracts the Write diff from native metadata in its own update.
  */
 export function createClaudeToolCalls(loadWindow?: LoadWindow): Interpreter {
   // The content each tool holds so far: an update without `content` leaves it unchanged, and ours replaces it.
@@ -124,7 +125,11 @@ export function createClaudeToolCalls(loadWindow?: LoadWindow): Interpreter {
     }
     const sessionId = text(value.params.sessionId);
     const update = value.params.update;
-    if (!sessionId || !isObject(update) || loadWindow?.isLoading(sessionId)) {
+    if (!sessionId || !isObject(update)) {
+      return [];
+    }
+    const loading = loadWindow?.isLoading(sessionId) ?? false;
+    if (loading && update.sessionUpdate !== "tool_call") {
       return [];
     }
     const toolCallId = text(update.toolCallId);
@@ -136,7 +141,7 @@ export function createClaudeToolCalls(loadWindow?: LoadWindow): Interpreter {
       return [{ annotate: { ephemeral: true } }];
     }
     const key = `${sessionId}:${toolCallId}`;
-    if (Array.isArray(update.content)) {
+    if (!loading && Array.isArray(update.content)) {
       held.delete(key);
       held.set(key, update.content);
       if (held.size > HELD_TOOLS) {

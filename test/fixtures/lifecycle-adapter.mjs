@@ -33,6 +33,34 @@ createInterface({ input: process.stdin }).on("line", (line) => {
   const msg = JSON.parse(line);
   if (msg.method === "session/load") {
     launch(msg.params.sessionId, "tc-replay");
+    send({
+      jsonrpc: "2.0",
+      method: "session/update",
+      params: {
+        sessionId: msg.params.sessionId,
+        update: {
+          sessionUpdate: "tool_call",
+          toolCallId: "tc-replay-recall",
+          title: "memory_recall",
+          kind: "read",
+          status: "completed",
+          locations: [{ path: "/memory/notes.md" }],
+          _meta: { claudeCode: { toolName: "memory_recall", parentToolUseId: "tc-parent", toolResponse: { mode: "recall" } } },
+        },
+      },
+    });
+    send({
+      jsonrpc: "2.0",
+      method: "session/update",
+      params: {
+        sessionId: msg.params.sessionId,
+        update: {
+          sessionUpdate: "tool_call_update",
+          toolCallId: "tc-replay-write",
+          _meta: { claudeCode: { toolName: "Write", toolResponse: { type: "create", filePath: "/notes.md", content: "saved" } } },
+        },
+      },
+    });
   } else if (msg.method === "session/prompt") {
     launch(msg.params.sessionId, "tc-live");
   }

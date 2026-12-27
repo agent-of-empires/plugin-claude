@@ -74,8 +74,11 @@ drops its own tailer.
   content block on a separate `tool_call_update`, each side capped at 16 KiB as in core,
   unless the frame has a diff already. A `tool_call_update` with a heartbeat id
   (`<id>-heartbeat-<N>`) is marked `ephemeral`, so core drops it. This covers only adapters
-  that send such ids; the `claude-agent-acp` that core bundles no longer sends them. Frames
-  of a session that is loading produce nothing. Still in core: the AskUserQuestion preview
+  that send such ids; the `claude-agent-acp` that core bundles no longer sends them. During
+  `session/load`, the tool-call interpreter still annotates replayed `tool_call` frames in place
+  because core can seed an empty transcript from them. It does not cache replayed content or
+  synthesize Write diff updates (core still reads the original Write metadata), and the lifecycle
+  interpreter does not arm replayed tasks, monitors or wakeups. Still in core: the AskUserQuestion preview
   and split and the ExitPlanMode approval plan (agent-of-empires#7837), and the compaction
   text (the adapter already sends a typed `compaction_update`, so no frame is needed).
 - Fds: fd 9 is passed to the adapter at the same number only when the adapter

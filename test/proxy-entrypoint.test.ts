@@ -288,7 +288,7 @@ describe("claude-proxy", () => {
       expect(relayed).toEqual(lines(direct.stdout));
     });
 
-    it("starts nothing for a session/load replay, and relays the stream unchanged", async () => {
+    it("annotates replayed tool calls in place without starting anything or adding diff updates", async () => {
       const runtime = fakeRuntime("docker");
       const load = { jsonrpc: "2.0", id: 2, method: "session/load", params: { sessionId: "s1", cwd: "/w", mcpServers: [] } };
       const input = [JSON.stringify(load), JSON.stringify(prompt)];
@@ -296,8 +296,24 @@ describe("claude-proxy", () => {
       const proxied = await run(process.execPath, [PROXY, runtime, "adapter"], { env: envFor({ AOE_CLAUDE_INTERPRETERS: "1" }), input, endOnId: 3 });
       const started = tasks(proxied).filter((f) => f.params?.update?._meta?.aoe?.background_task?.state === "started");
       expect(started.map((f) => f.params?.update?.toolCallId)).toEqual(["tc-live"]);
-      expect(lines(direct.stdout).some((l) => l.includes("tc-replay"))).toBe(true);
-      expect(lines(proxied.stdout).filter((l) => !JSON.parse(l).params?.update?._meta?.aoe)).toEqual(lines(direct.stdout));
+      const replayed = lines(proxied.stdout).map((l) => JSON.parse(l)).filter((f) => f.params?.update?.toolCallId === "tc-replay-recall");
+      expect(replayed).toHaveLength(1);
+      expect(replayed[0].params.update._meta.aoe).toMatchObject({
+        parent_tool_call: "tc-parent",
+        memory_recall: { mode: "recall", paths: ["/memory/notes.md"] },
+      });
+      // Strip only the in-place annotation and the live task emission: all original replay frames survive,
+      // and the Write metadata is left to core rather than producing a second replay update.
+      const relayed = lines(proxied.stdout).flatMap((l) => {
+        const f = JSON.parse(l);
+        if (f.params?.update?._meta?.aoe?.background_task) return [];
+        if (f.params?.update?.toolCallId === "tc-replay-recall") {
+          delete f.params.update._meta.aoe;
+          return [JSON.stringify(f)];
+        }
+        return [l];
+      });
+      expect(relayed).toEqual(lines(direct.stdout));
     });
 
     it("disposes the tracker when the adapter exits, with the flag only", async () => {
