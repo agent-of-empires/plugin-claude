@@ -404,14 +404,19 @@ export class Proxy {
       if (!rewriteRequest(request, (aoe) => ({ ...aoe, v: PRIMITIVE_SCHEMA_VERSION, key: this.keys.next() }))) {
         return line;
       }
-      const { body, delimiter } = splitDelimiter(line);
+    } catch (err) {
+      this.fail(err instanceof Error ? err : new Error(String(err)));
+      return null;
+    }
+    const { body, delimiter } = splitDelimiter(line);
+    try {
       if (!Buffer.from(JSON.stringify(parse(line))).equals(body)) {
         return line;
       }
       return Buffer.concat([Buffer.from(JSON.stringify(request)), delimiter]);
-    } catch (err) {
-      this.fail(err instanceof Error ? err : new Error(String(err)));
-      return null;
+    } catch {
+      // Too deeply nested to serialize: the annotation is optional, the request is not.
+      return line;
     }
   }
 

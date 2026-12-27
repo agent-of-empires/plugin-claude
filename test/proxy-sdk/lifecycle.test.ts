@@ -101,6 +101,16 @@ describe("child lifecycle", () => {
     expect(h.lines()).toEqual([]);
   });
 
+  it("forwards a request as is when it is too deeply nested to serialize again", async () => {
+    const file = join(tempDir(), "out.ndjson");
+    const request = `{"jsonrpc":"2.0","id":1,"method":"session/request_permission","params":{"deep":${"[".repeat(20000)}${"]".repeat(20000)}}}`;
+    writeFileSync(file, `${request}\n`);
+    const h = start(["emit", file, "0"], { rewriteRequest: () => true });
+    h.input.end();
+    expect(await h.done).toBe(0);
+    expect(h.lines()).toEqual([request]);
+  });
+
   describe("when stripping an adapter frame throws", () => {
     // JSON.parse accepts this depth but JSON.stringify throws RangeError, so the strip fails.
     const deep = "[".repeat(20000) + "]".repeat(20000);

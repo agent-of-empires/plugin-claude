@@ -13,7 +13,8 @@
 // every field core maps from the adapter's update (not its `_meta`). The diff rides on a
 // `tool_call_update` whose only change is the `content`, with an empty `aoe`.
 // Staying in core: heartbeat (#67) and compaction text (the adapter sends a typed
-// update). The AskUserQuestion and ExitPlanMode requests are in claude-requests.ts.
+// update). The AskUserQuestion and ExitPlanMode requests are in claude-requests.ts;
+// core 1.31.0 still reads the approval plan from `rawInput.plan`.
 
 import { isObject } from "../proxy-sdk/envelope.js";
 import type { AoePrimitives, Emission, Frame, Interpreter } from "../proxy-sdk/index.js";

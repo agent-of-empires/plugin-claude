@@ -174,6 +174,7 @@ describe("claude-proxy", () => {
     const out = await run(process.execPath, [PROXY, process.execPath, ACP_ADAPTER, "emit", file, "0"], {
       env: { ...process.env, AOE_CLAUDE_INTERPRETERS: undefined },
     });
+    expect(out.code).toBe(0);
     expect(JSON.parse(lines(out.stdout)[0]).params._meta.aoe.plan_proposal).toEqual({ markdown: "- step" });
   });
 

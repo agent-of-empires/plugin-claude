@@ -73,7 +73,8 @@ drops its own tailer.
   `toolResponse` (create or update) becomes a standard `diff` content block on a
   `tool_call_update`, each side capped at 16 KiB as in core, unless the frame has a diff
   already. Frames of a session that is loading emit nothing. Still in core: the heartbeat
-  filter (plugin-claude#67) and the compaction text (the adapter already sends
+  filter (plugin-claude#67), the approval plan that core 1.31.0 reads from
+  `rawInput.plan` (it does not read `plan_proposal` on a request yet) and the compaction text (the adapter already sends
   a typed `compaction_update`, so no frame is needed).
 - Fds: fd 9 is passed to the adapter at the same number only when the adapter
   argv has `--env-file /dev/fd/9` or `--env-file=/dev/fd/9` (the sandbox
