@@ -2,8 +2,8 @@
 import { beforeEach, describe, expect, it } from "vitest";
 import { createClaudeToolCalls } from "../../src/interpreters/claude-tool-calls";
 import { LoadWindow } from "../../src/interpreters/load-window";
-import type { Emission, Frame } from "../../src/proxy-sdk/index";
-import { expectValid } from "./fakes";
+import type { Annotation, Emission, Frame } from "../../src/proxy-sdk/index";
+import { emissionsOf, expectValid } from "./fakes";
 
 const SESSION = "sess-1";
 
@@ -21,21 +21,24 @@ describe("claude tool-call interpreter", () => {
     interpret = createClaudeToolCalls();
   });
   const only = (f: Frame): Emission => {
-    const out = interpret(f);
+    const out = emissionsOf(interpret(f));
     expect(out).toHaveLength(1);
     expect(out[0].sessionId).toBe(SESSION);
     return out[0];
   };
+  /** The one annotation of a frame, checked against the schema. */
+  const annotated = (f: Frame): Annotation["annotate"] => {
+    const out = interpret(f);
+    expect(out).toEqual([{ annotate: expect.any(Object) }]);
+    expectValid(out[0]);
+    return (out[0] as Annotation).annotate;
+  };
 
   describe("parentToolUseId (core: parent_tool_use_id_reads_only_a_profiles_own_namespace)", () => {
-    it("emits parent_tool_call and copies the body, without _meta", () => {
+    it("annotates parent_tool_call and nothing else", () => {
       // Meta verbatim from core; the frame around it is derived.
       const fields = { title: "Read", kind: "read", status: "pending", rawInput: { file_path: "/a" }, content: [], locations: [{ path: "/a" }], _meta: { claudeCode: { parentToolUseId: "tc-parent-7" } } };
-      const e = only(toolCall(fields));
-      expect(e.update).toEqual({ sessionUpdate: "tool_call", toolCallId: "tc-1", title: "Read", kind: "read", status: "pending", rawInput: { file_path: "/a" }, content: [], locations: [{ path: "/a" }] });
-      expect(e.update).not.toHaveProperty("_meta");
-      expect(expectValid(e)).toMatchObject({ v: 4, parent_tool_call: "tc-parent-7" });
-      expect(Object.keys(e.aoe)).toEqual(["parent_tool_call"]);
+      expect(annotated(toolCall(fields))).toEqual({ parent_tool_call: "tc-parent-7" });
     });
 
     it("emits nothing for another namespace, a non-string id, an empty id, or no meta", () => {
@@ -51,10 +54,9 @@ describe("claude tool-call interpreter", () => {
     const path = "/home/u/.claude/projects/p/memory/a.md";
 
     it("recall: the mode defaults to recall and the paths come from the locations", () => {
-      const e = only(toolCall({ title: "memory_recall", kind: "read", locations: [{ path }], _meta: meta({ mode: "recall" }) }));
-      expect(expectValid(e)).toMatchObject({ memory_recall: { mode: "recall", paths: [path] } });
-      expect(e.aoe.memory_recall).toEqual({ mode: "recall", paths: [path] });
-      expect(only(toolCall({ title: "memory_recall", _meta: meta() })).aoe.memory_recall).toEqual({ mode: "recall" });
+      const aoe = annotated(toolCall({ title: "memory_recall", kind: "read", locations: [{ path }], _meta: meta({ mode: "recall" }) }));
+      expect(aoe.memory_recall).toEqual({ mode: "recall", paths: [path] });
+      expect(annotated(toolCall({ title: "memory_recall", _meta: meta() })).memory_recall).toEqual({ mode: "recall" });
     });
 
     it("synthesize: the text of the content blocks is joined", () => {
@@ -63,15 +65,14 @@ describe("claude tool-call interpreter", () => {
         { type: "content", content: { type: "image", data: "x", mimeType: "image/png" } },
         { type: "content", content: { type: "text", text: "two" } },
       ];
-      const e = only(toolCall({ title: "memory_recall", content, _meta: meta({ mode: "synthesize" }) }));
-      expect(expectValid(e)).toMatchObject({ memory_recall: { mode: "synthesize", synthesized_text: "one\ntwo" } });
-      expect(e.update.content).toEqual(content);
+      const aoe = annotated(toolCall({ title: "memory_recall", content, _meta: meta({ mode: "synthesize" }) }));
+      expect(aoe.memory_recall).toEqual({ mode: "synthesize", synthesized_text: "one\ntwo" });
     });
 
     it("omits the text unless the mode is synthesize and the text is not empty", () => {
       const content = [{ type: "content", content: { type: "text", text: "kept" } }];
-      expect(only(toolCall({ title: "m", content, _meta: meta({ mode: "recall" }) })).aoe.memory_recall).toEqual({ mode: "recall" });
-      expect(only(toolCall({ title: "m", content: [], _meta: meta({ mode: "synthesize" }) })).aoe.memory_recall).toEqual({ mode: "synthesize" });
+      expect(annotated(toolCall({ title: "m", content, _meta: meta({ mode: "recall" }) })).memory_recall).toEqual({ mode: "recall" });
+      expect(annotated(toolCall({ title: "m", content: [], _meta: meta({ mode: "synthesize" }) })).memory_recall).toEqual({ mode: "synthesize" });
     });
 
     it("emits nothing for another tool name", () => {
@@ -82,12 +83,10 @@ describe("claude tool-call interpreter", () => {
   describe("ExitPlanMode (core: plan_proposal on a tool call, shape derived)", () => {
     const plan = "# Plan\n- step one\n- step two";
 
-    it("emits plan_proposal from rawInput.plan, by title or by tool name", () => {
-      const byTitle = only(toolCall({ title: "ExitPlanMode", kind: "switch_mode", rawInput: { plan } }));
-      expect(expectValid(byTitle)).toMatchObject({ plan_proposal: { markdown: plan } });
-      expect(byTitle.update).toMatchObject({ title: "ExitPlanMode", kind: "switch_mode", rawInput: { plan } });
-      const byName = only(toolCall({ title: "Ready to code?", rawInput: { plan }, _meta: { claudeCode: { toolName: "ExitPlanMode" } } }));
-      expect(byName.aoe).toEqual({ plan_proposal: { markdown: plan } });
+    it("annotates plan_proposal from rawInput.plan, by title or by tool name", () => {
+      expect(annotated(toolCall({ title: "ExitPlanMode", kind: "switch_mode", rawInput: { plan } }))).toEqual({ plan_proposal: { markdown: plan } });
+      const byName = annotated(toolCall({ title: "Ready to code?", rawInput: { plan }, _meta: { claudeCode: { toolName: "ExitPlanMode" } } }));
+      expect(byName).toEqual({ plan_proposal: { markdown: plan } });
     });
 
     it("emits nothing without a non-empty string plan, or for another tool", () => {
@@ -102,9 +101,7 @@ describe("claude tool-call interpreter", () => {
   describe("special titles (core: special_titles, web only; no role)", () => {
     it("labels Skill, claude-skill and Workflow", () => {
       for (const title of ["Skill", "claude-skill", "Workflow"]) {
-        const e = only(toolCall({ title, kind: "other" }));
-        expect(expectValid(e)).toMatchObject({ tool_presentation: { label: title } });
-        expect(e.aoe.tool_presentation).toEqual({ label: title });
+        expect(annotated(toolCall({ title, kind: "other" }))).toEqual({ tool_presentation: { label: title } });
       }
     });
 
@@ -114,10 +111,10 @@ describe("claude tool-call interpreter", () => {
     });
   });
 
-  it("combines every primitive of a source frame in one emission", () => {
+  it("combines every primitive of a source frame in one annotation", () => {
     const plan = "# Plan";
-    const e = only(toolCall({ title: "ExitPlanMode", rawInput: { plan }, _meta: { claudeCode: { toolName: "ExitPlanMode", parentToolUseId: "p-1" } } }));
-    expect(expectValid(e)).toMatchObject({ parent_tool_call: "p-1", plan_proposal: { markdown: plan } });
+    const aoe = annotated(toolCall({ title: "ExitPlanMode", rawInput: { plan }, _meta: { claudeCode: { toolName: "ExitPlanMode", parentToolUseId: "p-1" } } }));
+    expect(aoe).toEqual({ parent_tool_call: "p-1", plan_proposal: { markdown: plan } });
   });
 
   describe("Write diff (core: extract_text_and_diffs_from_content, write_diff_from_meta)", () => {
@@ -156,7 +153,7 @@ describe("claude tool-call interpreter", () => {
       const fresh = createClaudeToolCalls();
       const text = { type: "content", content: { type: "text", text: "wrote it" } };
       fresh(toolCall({ title: "Write", content: [text] }));
-      const out = fresh(diffOf({ type: "create", filePath: "/f", content: "x" }));
+      const out = emissionsOf(fresh(diffOf({ type: "create", filePath: "/f", content: "x" })));
       expect(out).toHaveLength(1);
       expect(out[0].update.content).toEqual([text, { type: "diff", path: "/f", newText: "x" }]);
     });
@@ -191,6 +188,37 @@ describe("claude tool-call interpreter", () => {
     });
   });
 
+  describe("heartbeat ids (core filters `<id>-heartbeat-<N>`)", () => {
+    const beat = (toolCallId: string, extra: Record<string, unknown> = {}) => toolUpdate({ toolCallId, ...extra });
+
+    it("annotates an update with such an id as ephemeral", () => {
+      for (const id of ["tc-1-heartbeat-0", "tc-1-heartbeat-42", "a-heartbeat-b-heartbeat-7"]) {
+        expect(annotated(beat(id)), id).toEqual({ ephemeral: true });
+      }
+    });
+
+    it("needs a non-empty prefix and a digits-only, non-empty suffix", () => {
+      for (const id of ["-heartbeat-1", "tc-1-heartbeat-", "tc-1-heartbeat-1a", "tc-1-heartbeat--1", "tc-1-heartbeat-1\n", "tc-1-heartbeat"]) {
+        expect(interpret(beat(id)), id).toEqual([]);
+      }
+    });
+
+    it("leaves a tool_call with such an id alone", () => {
+      expect(interpret(toolCall({ toolCallId: "tc-1-heartbeat-1", title: "Read" }))).toEqual([]);
+    });
+
+    it("does not evict the content held for a tool", () => {
+      const text = { type: "content", content: { type: "text", text: "wrote it" } };
+      interpret(toolCall({ title: "Write", content: [text] }));
+      // More than the interpreter remembers.
+      for (let i = 0; i < 600; i += 1) {
+        interpret(beat(`tc-1-heartbeat-${i}`, { content: [] }));
+      }
+      const e = only(toolUpdate({ _meta: { claudeCode: { toolResponse: { type: "create", filePath: "/f", content: "x" } } } }));
+      expect(e.update.content).toEqual([text, { type: "diff", path: "/f", newText: "x" }]);
+    });
+  });
+
   describe("frames it must ignore", () => {
     it("emits nothing while the session is loading", () => {
       const loadWindow = new LoadWindow();
@@ -198,6 +226,7 @@ describe("claude tool-call interpreter", () => {
       loadWindow.onClientLine(JSON.stringify({ jsonrpc: "2.0", id: 5, method: "session/load", params: { sessionId: SESSION } }));
       const replay = toolCall({ title: "Read", _meta: { claudeCode: { parentToolUseId: "p" } } });
       expect(loading(replay)).toEqual([]);
+      expect(loading(toolUpdate({ toolCallId: "tc-1-heartbeat-1" }))).toEqual([]);
       expect(loading(toolCall({ title: "Read", _meta: { claudeCode: { parentToolUseId: "p" } } }, "other"))).toHaveLength(1);
       loading({ value: { jsonrpc: "2.0", id: 5, result: {} }, raw: Buffer.from("{}") });
       expect(loading(replay)).toHaveLength(1);

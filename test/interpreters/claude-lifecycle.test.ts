@@ -4,7 +4,7 @@ import { createClaudeLifecycle } from "../../src/interpreters/claude-lifecycle";
 import { LoadWindow } from "../../src/interpreters/load-window";
 import { Tracker } from "../../src/interpreters/tracker";
 import type { Emission, Frame } from "../../src/proxy-sdk/index";
-import { FakeFiles, STORE, expectValid, settle } from "./fakes";
+import { FakeFiles, STORE, emissionsOf, expectValid, settle } from "./fakes";
 
 const SESSION = "sess-1";
 const NOW = Date.parse("2026-12-19T10:00:00Z");
@@ -25,7 +25,7 @@ describe("claude lifecycle interpreter", () => {
   let tracker: Tracker;
   let interpret: ReturnType<typeof createClaudeLifecycle>;
   const only = (f: Frame): Emission => {
-    const out = interpret(f);
+    const out = emissionsOf(interpret(f));
     expect(out).toHaveLength(1);
     expect(out[0].sessionId).toBe(SESSION);
     return out[0];

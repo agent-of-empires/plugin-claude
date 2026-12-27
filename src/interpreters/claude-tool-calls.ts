@@ -6,27 +6,27 @@
 //   tool_call, ExitPlanMode with rawInput.plan -> plan_proposal
 //   tool_call, titled Skill or Workflow        -> tool_presentation (label only, no role)
 //   tool_call_update, toolResponse create/update -> a standard `diff` content block
+//   tool_call_update, a heartbeat id             -> ephemeral
 //
-// The three primitives core reads on a `tool_call` body only are emitted as ONE
-// `tool_call` per source frame. Core maps that body like an adapter frame and a
-// second `tool_call` with the same id replaces the in-flight tool, so the body copies
-// every field core maps from the adapter's update (not its `_meta`). The diff rides on a
-// `tool_call_update` whose only change is the `content`, with an empty `aoe`.
-// Staying in core: heartbeat (#67), AskUserQuestion and the ExitPlanMode approval
-// plan (core #7837), and compaction text (the adapter sends a typed update).
+// The primitives are annotated onto the adapter's own frame, so there is no second
+// `tool_call`. The diff rides on a separate `tool_call_update` whose only change is the
+// `content`, with an empty `aoe`. A `<id>-heartbeat-<N>` update is annotated `ephemeral`
+// (core filters these ids itself too).
+// Staying in core: AskUserQuestion and the ExitPlanMode approval plan (core #7837), and
+// compaction text (the adapter sends a typed update).
 
 import { isObject } from "../proxy-sdk/envelope.js";
-import type { AoePrimitives, Emission, Frame, Interpreter } from "../proxy-sdk/index.js";
+import type { Annotation, AoePrimitives, Emission, Frame, Interpreter } from "../proxy-sdk/index.js";
 import type { LoadWindow } from "./load-window.js";
 
 /** Per side, as core's `MAX_DIFF_TEXT_BYTES`. */
 const MAX_DIFF_TEXT_BYTES = 16 * 1024;
 
-/** The `tool_call` fields core maps, copied so the emission changes nothing about the tool. */
-const BODY_KEYS = ["sessionUpdate", "toolCallId", "title", "kind", "status", "rawInput", "content", "locations", "rawOutput"] as const;
-
 /** Tools whose content is remembered, bounded. */
 const HELD_TOOLS = 512;
+
+/** Core's heartbeat ids: a non-empty tool id, `-heartbeat-`, digits. */
+const HEARTBEAT_ID = /^.+-heartbeat-\d+$/s;
 
 const text = (value: unknown): string | null => (typeof value === "string" && value.trim() !== "" ? value : null);
 
@@ -113,7 +113,7 @@ function writeDiff(retained: unknown[], claude: Record<string, unknown> | null):
 export function createClaudeToolCalls(loadWindow?: LoadWindow): Interpreter {
   // The content each tool holds so far: an update without `content` leaves it unchanged, and ours replaces it.
   const held = new Map<string, unknown[]>();
-  return (frame: Frame): Emission[] => {
+  return (frame: Frame): Array<Emission | Annotation> => {
     const { value } = frame;
     loadWindow?.onAgentFrame(value);
     if (value.method !== "session/update" || !isObject(value.params)) {
@@ -128,6 +128,10 @@ export function createClaudeToolCalls(loadWindow?: LoadWindow): Interpreter {
     if (!toolCallId) {
       return [];
     }
+    // Before `held`: a heartbeat is not a tool, so it must not add or evict an entry.
+    if (update.sessionUpdate === "tool_call_update" && HEARTBEAT_ID.test(toolCallId)) {
+      return [{ annotate: { ephemeral: true } }];
+    }
     const key = `${sessionId}:${toolCallId}`;
     if (Array.isArray(update.content)) {
       held.delete(key);
@@ -141,16 +145,7 @@ export function createClaudeToolCalls(loadWindow?: LoadWindow): Interpreter {
 
     if (update.sessionUpdate === "tool_call") {
       const aoe = toolCallPrimitives(update, claude);
-      if (Object.keys(aoe).length === 0) {
-        return [];
-      }
-      const body: Record<string, unknown> = {};
-      for (const key of BODY_KEYS) {
-        if (update[key] !== undefined) {
-          body[key] = update[key];
-        }
-      }
-      return [{ sessionId, update: body, aoe }];
+      return Object.keys(aoe).length > 0 ? [{ annotate: aoe }] : [];
     }
     if (update.sessionUpdate === "tool_call_update") {
       const content = writeDiff(held.get(key) ?? [], claude);
