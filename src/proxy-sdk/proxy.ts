@@ -1,12 +1,13 @@
 // Inline stdio ACP proxy: relays NDJSON between the worker (this process's
 // stdin/stdout) and a spawned adapter, byte for byte, except for the proxy hello
-// on the initialize result, the frames interpreters and leases emit, and the
-// `_meta.aoe` strip on adapter session/update frames.
+// on the initialize result, the frames interpreters and leases emit, the
+// `_meta.aoe` strip on adapter session/update frames and the request rewriter's
+// changes to adapter requests.
 
 import { spawn, type ChildProcessByStdio } from "node:child_process";
 import type { Readable, Writable } from "node:stream";
 import { constants } from "node:os";
-import { KeyGenerator, buildFrame, hasRawValueKey, idKey, injectHello, isObject, parseBody, sessionUpdateOf, stripAdapterAoe } from "./envelope.js";
+import { KeyGenerator, buildFrame, hasRawValueKey, idKey, injectHello, isObject, parseBody, sessionUpdateOf, stripAdapterAoe, PRIMITIVE_SCHEMA_VERSION } from "./envelope.js";
 import { LeaseManager } from "./leases.js";
 import { LineSplitter, splitDelimiter } from "./lines.js";
 import { TRACE_ENV, openTrace, type Trace } from "./trace.js";
@@ -372,7 +373,7 @@ export class Proxy {
       return null;
     }
     if (value.method !== "session/update") {
-      return line;
+      return this.rewritten(line, value);
     }
     // Core's serde also decodes a sequence-form update, whose 4th element is `_meta`, and
     // the strip only reads an object update, so fail the run rather than forward it.
@@ -385,6 +386,29 @@ export class Proxy {
     }
     const out = this.strip(line);
     return this.failure ? null : out;
+  }
+
+  /**
+   * Returns the line with the request rewriter's changes, the line itself when there are none, or null after
+   * failing the run. An id beyond the safe integers would not survive re-serializing, so such a request is
+   * left alone. The rewriter gets its own parse: interpreters keep the adapter's frame.
+   */
+  private rewritten(line: Buffer, value: Record<string, unknown>): Buffer | null {
+    const { rewriteRequest } = this.opts;
+    const { id, method } = value;
+    if (!rewriteRequest || typeof method !== "string" || id == null || (typeof id === "number" && !Number.isSafeInteger(id))) {
+      return line;
+    }
+    const request = parse(line)!;
+    try {
+      if (!rewriteRequest(request, (aoe) => ({ ...aoe, v: PRIMITIVE_SCHEMA_VERSION, key: this.keys.next() }))) {
+        return line;
+      }
+      return Buffer.concat([Buffer.from(JSON.stringify(request)), splitDelimiter(line).delimiter]);
+    } catch (err) {
+      this.fail(err instanceof Error ? err : new Error(String(err)));
+      return null;
+    }
   }
 
   /** Fails the run and returns true when a session/update's update is neither an object nor null. */

@@ -31,7 +31,9 @@ built on the SDK in `src/proxy-sdk/` and registers no interpreters unless
 `AOE_CLAUDE_INTERPRETERS=1` (below): it
 relays the adapter's stream byte for byte and adds the `_meta.aoe.proxy` hello to
 the initialize result (plugin id `agent-of-empires.claude`, protocol 2, primitive
-schema 4). The hello's `handles` is empty unless `AOE_CLAUDE_INTERPRETERS=1`; then it
+schema 4). With or without that flag it also adds `_meta.aoe.option_preview` to
+AskUserQuestion options that have a preview, and `_meta.aoe.plan_proposal` to the
+ExitPlanMode permission request. The hello's `handles` is empty unless `AOE_CLAUDE_INTERPRETERS=1`; then it
 lists exactly the primitives the interpreters emit (`HANDLES` in `src/interpreters.ts`),
 and core skips its own Claude parsing for each one. The proxy never replays an
 adapter `tool_call`: it forwards it untouched and anchors its own frames after it.

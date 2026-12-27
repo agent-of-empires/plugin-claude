@@ -18,6 +18,7 @@ export type {
   ProxyOptions,
   RateLimit,
   RateLimitStatus,
+  RequestRewriter,
   RunProgress,
   RunState,
   TaskOutcome,
