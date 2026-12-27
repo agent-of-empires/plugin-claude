@@ -2,6 +2,7 @@ export { createProxy, Proxy } from "./proxy.js";
 export { LeaseManager } from "./leases.js";
 export { TRACE_ENV } from "./trace.js";
 export type {
+  Annotation,
   AoePrimitives,
   BackgroundTask,
   Emission,

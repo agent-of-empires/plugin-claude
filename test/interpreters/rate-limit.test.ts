@@ -4,7 +4,7 @@ import { describe, expect, it } from "vitest";
 import { LoadWindow } from "../../src/interpreters/load-window";
 import { createRateLimit, rateLimitOf } from "../../src/interpreters/rate-limit";
 import type { Frame } from "../../src/proxy-sdk/index";
-import { expectValid } from "./fakes";
+import { emissionsOf, expectValid } from "./fakes";
 
 const SECS = 4_102_444_800; // 2100-01-01T00:00:00Z
 const AT = "2100-01-01T00:00:00.000Z";
@@ -46,7 +46,7 @@ describe("rate_limit interpreter", () => {
   });
 
   it("emits on an ephemeral copy of the usage_update, without its _meta", () => {
-    const out = createRateLimit()(usage({ "_claude/rateLimit": { status: "rejected", rateLimitType: "five_hour", resetsAt: SECS }, other: 1 }));
+    const out = emissionsOf(createRateLimit()(usage({ "_claude/rateLimit": { status: "rejected", rateLimitType: "five_hour", resetsAt: SECS }, other: 1 })));
     expect(out).toHaveLength(1);
     expect(out[0].sessionId).toBe("s1");
     expect(out[0].update).toEqual({ sessionUpdate: "usage_update", used: 1, size: 2 });

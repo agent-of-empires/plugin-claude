@@ -2,8 +2,8 @@
 
 import { expect } from "vitest";
 import type { FileSource } from "../../src/interpreters/file-source";
-import { buildFrame } from "../../src/proxy-sdk/envelope";
-import type { Emission } from "../../src/proxy-sdk/index";
+import { annotateFrame, buildFrame } from "../../src/proxy-sdk/envelope";
+import type { Annotation, Emission } from "../../src/proxy-sdk/index";
 import { envelope } from "../proxy-sdk/schema";
 
 export const STORE = "/store";
@@ -82,9 +82,23 @@ export async function settle(ms = 0): Promise<void> {
   await vi.advanceTimersByTimeAsync(ms);
 }
 
-/** Every emission must pass the SDK's own checks and the published schema. Returns the framed `_meta.aoe`. */
-export function expectValid(emission: Emission): Record<string, unknown> {
-  const aoe = JSON.parse(buildFrame(emission, "k:1", 0).toString("utf8")).params.update._meta.aoe;
+/** Narrows interpreter results for the tests of interpreters that only emit. */
+export function emissionsOf(items: Array<Emission | Annotation>): Emission[] {
+  return items.map((item) => {
+    if ("annotate" in item) {
+      throw new Error("unexpected annotation");
+    }
+    return item;
+  });
+}
+
+/** Every emission and annotation must pass the SDK's own checks and the published schema. Returns the framed `_meta.aoe`. */
+export function expectValid(item: Emission | Annotation): Record<string, unknown> {
+  const line =
+    "annotate" in item
+      ? annotateFrame(Buffer.from('{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"s","update":{}}}\n'), item.annotate, "k:1")
+      : buildFrame(item, "k:1", 0);
+  const aoe = JSON.parse(line.toString("utf8")).params.update._meta.aoe;
   expect(envelope(aoe), JSON.stringify(envelope.errors)).toBe(true);
   return aoe;
 }
