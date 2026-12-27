@@ -37,7 +37,7 @@ kind = "command"
 command = [".aoe-build/node/bin/claude-worker"]
 
 [[runtime.build]]
-command = ["npm", "install"]
+command = ["npm", "install", "--omit=dev"]
 platforms = ["linux", "macos"]
 
 [[runtime.build]]
