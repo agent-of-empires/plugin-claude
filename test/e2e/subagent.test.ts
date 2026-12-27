@@ -114,17 +114,23 @@ describe("a subagent behind claude-proxy", () => {
   });
 
   afterAll(async () => {
-    await browser?.close();
-    if (!box) return;
-    // `serve --stop` leaves runners alive, so purge the session first.
-    const removed = session ? box.run(["remove", session, "--purge", "--force"]) : undefined;
+    let removed: ReturnType<AoeSandbox["run"]> | undefined;
     try {
-      teardownSandbox(box);
+      await browser?.close();
     } finally {
-      // Anything still naming the sandbox (a runner or proxy) after a failed purge.
-      spawnSync("pkill", ["-KILL", "-f", box.home]);
-      spawnSync("pkill", ["-KILL", "-f", work]);
-      fs.rmSync(work, { recursive: true, force: true });
+      // `box` is unset when setup threw before making it.
+      // `serve --stop` leaves runners alive, so purge the session first.
+      if (box && session) removed = box.run(["remove", session, "--purge", "--force"]);
+      try {
+        if (box) teardownSandbox(box);
+      } finally {
+        // Anything still naming the sandbox (a runner or proxy) after a failed purge.
+        if (box) spawnSync("pkill", ["-KILL", "-f", box.home]);
+        if (work) {
+          spawnSync("pkill", ["-KILL", "-f", work]);
+          fs.rmSync(work, { recursive: true, force: true });
+        }
+      }
     }
     if (removed) expect(removed.status, `${removed.stdout}\n${removed.stderr}`).toBe(0);
   });
