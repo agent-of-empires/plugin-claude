@@ -123,7 +123,7 @@ export interface Frame {
   raw: Buffer;
 }
 
-/** Primitives to put on the source frame itself instead of emitting a second one. Only a counted `session/update` takes them. */
+/** Primitives to put on the source frame itself instead of emitting a second one. Only a counted `session/update` with an update object takes them: a null update fails the run. */
 export interface Annotation {
   annotate: AoePrimitives;
 }

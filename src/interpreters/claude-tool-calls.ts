@@ -25,7 +25,10 @@ const MAX_DIFF_TEXT_BYTES = 16 * 1024;
 /** Tools whose content is remembered, bounded. */
 const HELD_TOOLS = 512;
 
-/** Core's heartbeat ids: a non-empty tool id, `-heartbeat-`, digits. */
+/**
+ * Heartbeat ids. Core checks only that the suffix after the last `-heartbeat-` is digits;
+ * requiring a non-empty tool id before it is this plugin's own rule.
+ */
 const HEARTBEAT_ID = /^.+-heartbeat-\d+$/s;
 
 const text = (value: unknown): string | null => (typeof value === "string" && value.trim() !== "" ? value : null);
