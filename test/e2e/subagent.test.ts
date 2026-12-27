@@ -160,7 +160,7 @@ describe("a subagent behind claude-proxy", () => {
     });
   });
 
-  it("completes the card when the child goes idle", async () => {
+  it("completes the card on the child's reply and records the idle child", async () => {
     fs.writeFileSync(release, "");
     await waitForEvents(
       "the completed Agent card and the idle child",
