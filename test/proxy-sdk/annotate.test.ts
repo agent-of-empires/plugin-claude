@@ -63,7 +63,7 @@ describe("annotations", () => {
     expect(metas[2]?.lease?.op).toBe("acquire");
     expect(out[3]).toContain('"returned"');
     expect(metas.slice(1, 4).map((a) => a?.after_adapter_sequence)).toEqual([1, 1, 1]);
-    expect(new Set(metas.map((a) => a?.key)).size).toBe(4);
+    expect(new Set(metas.map((a) => a?.key)).size).toBe(metas.length);
   });
 
   it("sends each emission as it was when emitted, after the source line", async () => {
