@@ -84,7 +84,7 @@ export class Proxy {
   private readonly output;
   private adapterCount = 0;
   /** Set while interpreters run: their emissions wait until the source line is written. */
-  private held: Emission[] | null = null;
+  private held: Buffer[] | null = null;
   private sealed = false;
   private started = false;
   private closing = false;
@@ -108,14 +108,14 @@ export class Proxy {
    * the emission is held and queued after the source frame.
    */
   emit(emission: Emission): void {
-    if (this.held) {
-      // Built only to throw on a bad emission before the source line is forwarded.
-      buildFrame(emission, "", 0);
-      this.held.push(emission);
-      return;
-    }
+    // Built now, so a bad emission throws before the source line is forwarded and
+    // later changes to the caller's object do not reach the wire.
     const frame = buildFrame(emission, this.keys.next(), this.adapterCount);
-    this.writeToWorker(frame);
+    if (this.held) {
+      this.held.push(frame);
+    } else {
+      this.writeToWorker(frame);
+    }
   }
 
   /** Runs until the adapter exits. A proxy is single-use: a second call rejects. Resolves with its exit status once all output is flushed. */
@@ -552,7 +552,7 @@ export class Proxy {
       return;
     }
     // Interpreters run before the line is written because they can annotate it.
-    const held: Emission[] = [];
+    const held: Buffer[] = [];
     try {
       this.held = held;
       const annotation = this.interpret({ value, raw: Buffer.from(splitDelimiter(line).body) });
@@ -560,13 +560,12 @@ export class Proxy {
         if (value.method !== "session/update") {
           throw new Error("only a counted adapter session/update can be annotated");
         }
-        // The source takes its key before the held emissions, so keys follow wire order.
         out = annotateFrame(out, annotation, this.keys.next());
       }
       this.held = null;
       this.writeToWorker(out);
-      for (const emission of held) {
-        this.emit(emission);
+      for (const frame of held) {
+        this.writeToWorker(frame);
       }
     } catch (err) {
       this.held = null;

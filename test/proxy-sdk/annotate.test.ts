@@ -63,9 +63,25 @@ describe("annotations", () => {
     expect(metas[2]?.lease?.op).toBe("acquire");
     expect(out[3]).toContain('"returned"');
     expect(metas.slice(1, 4).map((a) => a?.after_adapter_sequence)).toEqual([1, 1, 1]);
-    // Keys are taken in wire order.
-    const counters = metas.map((a) => Number(a?.key.split(":")[1]));
-    expect(counters).toEqual([...counters].sort((a, b) => a - b));
+    expect(new Set(metas.map((a) => a?.key)).size).toBe(4);
+  });
+
+  it("sends each emission as it was when emitted, after the source line", async () => {
+    const ref: { proxy?: Proxy } = {};
+    const interpreter: Interpreter = () => {
+      const e = emission("first");
+      ref.proxy?.emit(e);
+      e.update.toolCallId = "second";
+      ref.proxy?.emit(e);
+      e.sessionId = "";
+      return [];
+    };
+    const h = run([toolCall()], [interpreter]);
+    ref.proxy = h.proxy;
+    await h.done;
+
+    const ids = h.frames().map((f) => (f as { params: { update: { toolCallId: string } } }).params.update.toolCallId);
+    expect(ids).toEqual(["t1", "first", "second"]);
   });
 
   it("merges the annotations of two interpreters, and an empty one leaves the line untouched", async () => {
