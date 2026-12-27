@@ -7,7 +7,7 @@ import { createClaudeToolCalls } from "../../src/interpreters/claude-tool-calls"
 import { createRateLimit } from "../../src/interpreters/rate-limit";
 import { createTurnError } from "../../src/interpreters/turn-error";
 import { Tracker } from "../../src/interpreters/tracker";
-import type { Emission, Frame } from "../../src/proxy-sdk/index";
+import type { Annotation, Emission, Frame } from "../../src/proxy-sdk/index";
 import { FakeFiles, STORE } from "./fakes";
 
 const SESSION = "sess-1";
@@ -19,8 +19,8 @@ const frame = (update: Record<string, unknown>): Frame => {
 const metadata = (toolCallId: string, toolName: string, toolResponse: unknown) =>
   frame({ sessionUpdate: "tool_call_update", toolCallId, _meta: { claudeCode: { toolName, toolResponse } } });
 
-/** The claimable primitives an emission carries (`lease` is not claimable). */
-const claimed = (emission: Emission): string[] => Object.keys(emission.aoe).filter((key) => key !== "lease");
+/** The claimable primitives an emission or annotation carries (`lease` is not claimable). */
+const claimed = (item: Emission | Annotation): string[] => Object.keys("annotate" in item ? item.annotate : item.aoe).filter((key) => key !== "lease");
 
 describe("handles", () => {
   let tracker: Tracker;
