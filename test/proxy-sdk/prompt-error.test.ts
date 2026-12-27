@@ -58,7 +58,7 @@ describe("prompt error interpreters", () => {
     expect(out).toHaveLength(2);
     expect(JSON.parse(out[0]).params.update._meta.aoe).toMatchObject({ turn_error: { kind: "other" } });
     expect(out[1]).toBe(error);
-    expect(seen).toEqual([{ sessionId: "s1", error: { code: -32603, message: "Internal error" } }]);
+    expect(seen).toEqual([{ sessionId: "s1", requestId: 3, error: { code: -32603, message: "Internal error" } }]);
   });
 
   it("do not run for a result, another request's error, or an id type mismatch", async () => {
