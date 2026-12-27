@@ -84,7 +84,7 @@ export function stageSource(dest: string): string {
   return target;
 }
 
-/** Developer env vars that change how aoe finds or starts its daemon; core's e2e harness clears the same ones. */
+/** Developer env vars that change how aoe finds or starts its daemon, runs ACP agents or runs the plugin. */
 const AOE_ENV_VARS = [
   "AGENT_OF_EMPIRES_DEBUG",
   "AOE_LOG_LEVEL",
