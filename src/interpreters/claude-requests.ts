@@ -33,7 +33,12 @@ function previewOptions(params: Record<string, unknown>, envelope: Parameters<Re
 /** Core's `plan_proposal` for an ExitPlanMode permission request. */
 function proposePlan(params: Record<string, unknown>, envelope: Parameters<RequestRewriter>[1]): boolean {
   const call = params.toolCall;
-  if (!isObject(call) || call.name !== "ExitPlanMode" || !isObject(call.rawInput)) {
+  if (!isObject(call) || !isObject(call.rawInput)) {
+    return false;
+  }
+  // The same names the tool-call interpreter accepts, plus the request's own `name`.
+  const claude = isObject(call._meta) && isObject(call._meta.claudeCode) ? call._meta.claudeCode : undefined;
+  if (![call.name, claude?.toolName, call.title].includes("ExitPlanMode")) {
     return false;
   }
   const { plan } = call.rawInput;

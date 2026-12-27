@@ -56,15 +56,26 @@ describe("claude request rewrite", () => {
     expect(checked(sent.params._meta.aoe).plan_proposal).toEqual({ markdown: "- step" });
   });
 
+  it.each([
+    ["_meta.claudeCode.toolName", { _meta: { claudeCode: { toolName: "ExitPlanMode" } }, title: "Approve Plan" }],
+    ["title", { title: "ExitPlanMode" }],
+  ])("recognizes ExitPlanMode by %s", async (_name, identity) => {
+    const params = { sessionId: "s1", toolCall: { toolCallId: "t", ...identity, rawInput: { plan: "p" } }, options: [] };
+    const [out] = await relay([request(1, "session/request_permission", params)]);
+    expect(checked(JSON.parse(out).params._meta.aoe).plan_proposal).toEqual({ markdown: "p" });
+  });
+
   it("forwards everything else byte for byte", async () => {
+    const plan = request(0, "session/request_permission", exitPlan({ plan: "p" }));
     const lines = [
-      // Spaces after the colons show that the line was not re-serialized.
-      request(1, "session/request_permission", exitPlan({ plan: " " })).replace(/":/g, '": '),
-      request(2, "session/request_permission", exitPlan({ plan: "p" }, "Bash")).replace(/":/g, '": '),
-      request(3, "elicitation/create", question([option("A")])).replace(/":/g, '": '),
+      request(1, "session/request_permission", exitPlan({ plan: " " })),
+      request(2, "session/request_permission", exitPlan({ plan: "p" }, "Bash")),
+      request(3, "elicitation/create", question([option("A")])),
       request(undefined, "session/request_permission", exitPlan({ plan: "p" })),
-      // An unsafe integer id would change on the way through JSON.parse.
-      request(0, "session/request_permission", exitPlan({ plan: "p" })).replace('"id":0', '"id":9007199254740993'),
+      // Each of these would be annotated, but JSON.parse cannot give the number back.
+      plan.replace('"id":0', '"id":9007199254740993'),
+      plan.replace('"options":[]', '"options":[],"big":9007199254740993'),
+      plan.replace('"options":[]', '"options":[],"precise":0.1000000000000000000001'),
     ];
     expect(await relay(lines)).toEqual(lines);
   });

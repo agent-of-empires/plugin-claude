@@ -390,13 +390,13 @@ export class Proxy {
 
   /**
    * Returns the line with the request rewriter's changes, the line itself when there are none, or null after
-   * failing the run. An id beyond the safe integers would not survive re-serializing, so such a request is
-   * left alone. The rewriter gets its own parse: interpreters keep the adapter's frame.
+   * failing the run. The whole line is re-serialized, so it is rewritten only when doing that to the
+   * untouched request gives back the same bytes: a number beyond double precision (the id included) would
+   * otherwise change. The rewriter gets its own parse: interpreters keep the adapter's frame.
    */
   private rewritten(line: Buffer, value: Record<string, unknown>): Buffer | null {
     const { rewriteRequest } = this.opts;
-    const { id, method } = value;
-    if (!rewriteRequest || typeof method !== "string" || id == null || (typeof id === "number" && !Number.isSafeInteger(id))) {
+    if (!rewriteRequest || typeof value.method !== "string" || value.id == null) {
       return line;
     }
     const request = parse(line)!;
@@ -404,7 +404,11 @@ export class Proxy {
       if (!rewriteRequest(request, (aoe) => ({ ...aoe, v: PRIMITIVE_SCHEMA_VERSION, key: this.keys.next() }))) {
         return line;
       }
-      return Buffer.concat([Buffer.from(JSON.stringify(request)), splitDelimiter(line).delimiter]);
+      const { body, delimiter } = splitDelimiter(line);
+      if (!Buffer.from(JSON.stringify(parse(line))).equals(body)) {
+        return line;
+      }
+      return Buffer.concat([Buffer.from(JSON.stringify(request)), delimiter]);
     } catch (err) {
       this.fail(err instanceof Error ? err : new Error(String(err)));
       return null;
