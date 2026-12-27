@@ -53,6 +53,9 @@ export function buildInterpreters(
   // listener runs before the proxy's own on the same stdin and changes nothing about the relay.
   const loadWindow = new LoadWindow();
   const sniff = sniffLines((line) => loadWindow.onClientLine(line));
+  // The sniffer delivers a line only at LF: flush a final unterminated `session/load` at EOF.
+  const flush = () => sniff(Buffer.from("\n"));
+  process.stdin.on("end", flush);
   process.stdin.on("data", sniff);
   return {
     // The lifecycle interpreter runs first: it feeds the load window every agent frame.
@@ -64,6 +67,7 @@ export function buildInterpreters(
       tracker.dispose();
       // The listener left stdin flowing: a failed start never attaches the proxy's own, so nothing else lets the process exit.
       process.stdin.off("data", sniff);
+      process.stdin.off("end", flush);
       process.stdin.pause();
     },
   };
