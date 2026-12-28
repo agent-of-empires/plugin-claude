@@ -469,7 +469,7 @@ export class Proxy {
     if (key && sessionId !== undefined) {
       this.pendingPrompts.delete(key);
       if (isObject(value.error)) {
-        return this.interpretPromptError({ sessionId, error: value.error });
+        return this.interpretPromptError({ sessionId, requestId: value.id as string | number, error: value.error });
       }
     }
     return true;
