@@ -140,20 +140,25 @@ export function validateEmission(emission: Emission): void {
   if (!isObject(emission.update)) {
     throw new Error("emission.update must be an object");
   }
-  const aoe: unknown = emission.aoe;
-  if (!isObject(aoe)) {
-    throw new Error("emission.aoe must be an object");
+  validatePrimitives(emission.aoe, "emission.aoe");
+}
+
+/** The checks shared by emissions and annotations. */
+function validatePrimitives(value: unknown, label: string): void {
+  if (!isObject(value)) {
+    throw new Error(`${label} must be an object`);
   }
   for (const reserved of ["v", "key", "after_adapter_sequence"]) {
-    if (reserved in aoe) {
-      throw new Error(`emission.aoe must not set ${reserved}: the SDK owns it`);
+    if (reserved in value) {
+      throw new Error(`${label} must not set ${reserved}: the SDK owns it`);
     }
   }
-  if (emission.aoe.lease) {
-    validateLease(emission.aoe.lease);
+  const aoe = value as AoePrimitives;
+  if (aoe.lease) {
+    validateLease(aoe.lease);
   }
-  validateLifecycle(emission.aoe);
-  validateTurnSignals(emission.aoe);
+  validateLifecycle(aoe);
+  validateTurnSignals(aoe);
 }
 
 /** Builds one framed `session/update` line for an emission. */
@@ -172,6 +177,23 @@ export function buildFrame(emission: Emission, key: string, anchor: number): Buf
     },
   };
   return Buffer.from(JSON.stringify(frame) + "\n");
+}
+
+/**
+ * Writes `_meta.aoe` onto an adapter `session/update` line that is stripped already. It sets no
+ * `after_adapter_sequence`, so the line stays a counted adapter frame.
+ */
+export function annotateFrame(line: Buffer, aoe: AoePrimitives, key: string): Buffer {
+  validatePrimitives(aoe, "annotate");
+  const parsed = parseBody(line);
+  const value = parsed?.value;
+  const update = isObject(value) ? sessionUpdateOf(value.params) : undefined;
+  if (!parsed || !isObject(update)) {
+    throw new Error("annotated session/update has no update object");
+  }
+  const meta = isObject(update._meta) ? update._meta : {};
+  update._meta = { ...meta, aoe: { ...aoe, v: PRIMITIVE_SCHEMA_VERSION, key } };
+  return Buffer.concat([Buffer.from(JSON.stringify(value)), parsed.delimiter]);
 }
 
 /** The update of session/update params, read like core: `params.update`, else positional `params[1]`. */

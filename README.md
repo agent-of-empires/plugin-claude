@@ -33,11 +33,13 @@ relays the adapter's stream byte for byte and adds the `_meta.aoe.proxy` hello t
 the initialize result (plugin id `agent-of-empires.claude`, protocol 2, primitive
 schema 4). The hello's `handles` is empty unless `AOE_CLAUDE_INTERPRETERS=1`; then it
 lists exactly the primitives the interpreters emit (`HANDLES` in `src/interpreters.ts`),
-and core skips its own Claude parsing for each one. The proxy never replays an
-adapter `tool_call`: it forwards it untouched and anchors its own frames after it.
+and core skips its own Claude parsing for each one. The proxy never sends a second copy of an
+adapter `tool_call`: it forwards the frame, adding `_meta.aoe` to it in place when an
+interpreter has a primitive for it, and anchors its own frames after it.
 
-Async `Agent` and subagent frames are not interpreted by the plugin: the proxy
-relays them untouched and adds no `_meta.aoe` to them. Core tracks child sessions
+Async `Agent` launches and subagent lifecycle frames are not interpreted by the plugin: the
+proxy adds no `_meta.aoe` for them (a subagent's `tool_call` still gets `parent_tool_call`,
+below). Core tracks child sessions
 through the ACP subagents RFD (`subagent_update`) and still parses the legacy
 `_meta.claudeCode` async launch itself; its transcript tailer runs only without RFD
 support. The plugin has no output-file tailer, because the v3 `background_task`
@@ -63,17 +65,19 @@ drops its own tailer.
   `ephemeral` frames. It is off because core still parses Claude's own
   `_meta` on a proxied stream and would emit each of these twice. The flag goes away
   once core gates both that parsing and `spawn_task_tailer` on `is_proxied()`.
-  The same flag turns on the tool-call interpreter (`src/interpreters/claude-tool-calls.ts`),
-  which emits one `tool_call` per source frame, a copy of every field core maps from the adapter's update plus
-  `_meta.aoe`: `parent_tool_call` from `claudeCode.parentToolUseId`, `memory_recall` from the
-  `memory_recall` tool, `plan_proposal` from the `ExitPlanMode` plan, and `tool_presentation`
-  (label only: the plugin sets no `role`) for `Skill`, `claude-skill` and `Workflow`. A Write's
-  `toolResponse` (create or update) becomes a standard `diff` content block on a
-  `tool_call_update`, each side capped at 16 KiB as in core, unless the frame has a diff
-  already. Frames of a session that is loading emit nothing. Still in core: the heartbeat
-  filter (plugin-claude#67), the AskUserQuestion preview and split and the ExitPlanMode
-  approval plan (agent-of-empires#7837), and the compaction text (the adapter already sends
-  a typed `compaction_update`, so no frame is needed).
+  The same flag turns on the tool-call interpreter
+  (`src/interpreters/claude-tool-calls.ts`), which annotates `_meta.aoe` on the adapter's
+  own `tool_call`: `parent_tool_call` from `claudeCode.parentToolUseId`, `memory_recall`
+  from the `memory_recall` tool, `plan_proposal` from the `ExitPlanMode` plan, and
+  `tool_presentation` (label only: the plugin sets no `role`) for `Skill`, `claude-skill`
+  and `Workflow`. A Write's `toolResponse` (create or update) becomes a standard `diff`
+  content block on a separate `tool_call_update`, each side capped at 16 KiB as in core,
+  unless the frame has a diff already. A `tool_call_update` with a heartbeat id
+  (`<id>-heartbeat-<N>`) is marked `ephemeral`, so core drops it. This covers only adapters
+  that send such ids; the `claude-agent-acp` that core bundles no longer sends them. Frames
+  of a session that is loading produce nothing. Still in core: the AskUserQuestion preview
+  and split and the ExitPlanMode approval plan (agent-of-empires#7837), and the compaction
+  text (the adapter already sends a typed `compaction_update`, so no frame is needed).
 - Fds: fd 9 is passed to the adapter at the same number only when the adapter
   argv has `--env-file /dev/fd/9` or `--env-file=/dev/fd/9` (the sandbox
   contract). A bare `/dev/fd/9` passes nothing, and no other extra fd is passed.

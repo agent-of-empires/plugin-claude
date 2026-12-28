@@ -1,16 +1,17 @@
 // Inline stdio ACP proxy: relays NDJSON between the worker (this process's
 // stdin/stdout) and a spawned adapter, byte for byte, except for the proxy hello
-// on the initialize result, the frames interpreters and leases emit, and the
-// `_meta.aoe` strip on adapter session/update frames.
+// on the initialize result, the frames interpreters and leases emit, the
+// `_meta.aoe` strip on adapter session/update frames and the interpreters'
+// annotations on them.
 
 import { spawn, type ChildProcessByStdio } from "node:child_process";
 import type { Readable, Writable } from "node:stream";
 import { constants } from "node:os";
-import { KeyGenerator, buildFrame, hasRawValueKey, idKey, injectHello, isObject, parseBody, sessionUpdateOf, stripAdapterAoe } from "./envelope.js";
+import { KeyGenerator, annotateFrame, buildFrame, hasRawValueKey, idKey, injectHello, isObject, parseBody, sessionUpdateOf, stripAdapterAoe } from "./envelope.js";
 import { LeaseManager } from "./leases.js";
 import { LineSplitter, splitDelimiter } from "./lines.js";
 import { TRACE_ENV, openTrace, type Trace } from "./trace.js";
-import type { Emission, PromptFailure, ProxyOptions } from "./types.js";
+import type { AoePrimitives, Emission, Frame, PromptFailure, ProxyOptions } from "./types.js";
 import { FrameWriter } from "./writer.js";
 
 const SIGNALS = ["SIGINT", "SIGTERM", "SIGHUP"] as const;
@@ -82,6 +83,8 @@ export class Proxy {
   private readonly input;
   private readonly output;
   private adapterCount = 0;
+  /** Set while interpreters run: their emissions wait until the source line is written. */
+  private held: Buffer[] | null = null;
   private sealed = false;
   private started = false;
   private closing = false;
@@ -101,11 +104,18 @@ export class Proxy {
 
   /**
    * Queues a proxy-emitted `session/update`, anchored to the adapter frames
-   * queued so far. Safe to call from any async source.
+   * queued so far. Safe to call from any async source. During an interpreter run
+   * the emission is held and queued after the source frame.
    */
   emit(emission: Emission): void {
+    // Built now, so a bad emission throws before the source line is forwarded and
+    // later changes to the caller's object do not reach the wire.
     const frame = buildFrame(emission, this.keys.next(), this.adapterCount);
-    this.writeToWorker(frame);
+    if (this.held) {
+      this.held.push(frame);
+    } else {
+      this.writeToWorker(frame);
+    }
   }
 
   /** Runs until the adapter exits. A proxy is single-use: a second call rejects. Resolves with its exit status once all output is flushed. */
@@ -266,6 +276,7 @@ export class Proxy {
       const onClientEnd = () => {
         const rest = clientSplitter.end();
         if (rest) {
+          this.trackRequest(rest);
           toChild(rest);
         }
         childWriter.end().catch(() => undefined);
@@ -464,9 +475,37 @@ export class Proxy {
     return true;
   }
 
+  /** Runs the interpreters, emitting what they return, and merges their annotations. */
+  private interpret(frame: Frame): AoePrimitives {
+    const merged: Record<string, unknown> = {};
+    for (const interpret of this.opts.interpreters ?? []) {
+      for (const item of interpret(frame)) {
+        if (!("annotate" in item)) {
+          this.emit(item);
+          continue;
+        }
+        if (!isObject(item.annotate)) {
+          throw new Error("annotate must be an object");
+        }
+        for (const [name, primitive] of Object.entries(item.annotate)) {
+          if (primitive === undefined) {
+            continue;
+          }
+          if (Object.hasOwn(merged, name)) {
+            throw new Error(`annotate sets ${name} twice for one frame`);
+          }
+          merged[name] = primitive;
+        }
+      }
+    }
+    return merged;
+  }
+
   private agentLine(line: Buffer): void {
     const value = parse(line);
     let out = line;
+    // A session/update that takes no number must not anchor an emission, so no interpreter sees it.
+    let uncounted = false;
     if (value) {
       const vetted = this.vet(line, value);
       if (!vetted) {
@@ -486,6 +525,8 @@ export class Proxy {
         }
         if (forwarded.id == null && sessionUpdateOf(forwarded.params) !== undefined) {
           this.adapterCount += 1;
+        } else {
+          uncounted = true;
         }
       } else if (!("method" in value)) {
         const key = idKey(value.id);
@@ -506,18 +547,28 @@ export class Proxy {
       }
       out = vetted;
     }
-    this.writeToWorker(out);
-    if (!value) {
+    if (!value || uncounted) {
+      this.writeToWorker(out);
       return;
     }
-    const raw = Buffer.from(splitDelimiter(line).body);
+    // Interpreters run before the line is written because they can annotate it.
+    const held: Buffer[] = [];
     try {
-      for (const interpret of this.opts.interpreters ?? []) {
-        for (const emission of interpret({ value, raw })) {
-          this.emit(emission);
+      this.held = held;
+      const annotation = this.interpret({ value, raw: Buffer.from(splitDelimiter(line).body) });
+      if (Object.keys(annotation).length > 0) {
+        if (value.method !== "session/update") {
+          throw new Error("only a counted adapter session/update can be annotated");
         }
+        out = annotateFrame(out, annotation, this.keys.next());
+      }
+      this.held = null;
+      this.writeToWorker(out);
+      for (const frame of held) {
+        this.writeToWorker(frame);
       }
     } catch (err) {
+      this.held = null;
       this.fail(err instanceof Error ? err : new Error(String(err)));
     }
   }
