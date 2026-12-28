@@ -31,7 +31,9 @@ built on the SDK in `src/proxy-sdk/` and registers no interpreters unless
 `AOE_CLAUDE_INTERPRETERS=1` (below): it
 relays the adapter's stream byte for byte and adds the `_meta.aoe.proxy` hello to
 the initialize result (plugin id `agent-of-empires.claude`, protocol 2, primitive
-schema 4). The hello's `handles` is empty unless `AOE_CLAUDE_INTERPRETERS=1`; then it
+schema 4). With or without that flag it also adds `_meta.aoe.option_preview` to
+AskUserQuestion options that have a preview, and `_meta.aoe.plan_proposal` to the
+ExitPlanMode permission request. The hello's `handles` is empty unless `AOE_CLAUDE_INTERPRETERS=1`; then it
 lists exactly the primitives the interpreters emit (`HANDLES` in `src/interpreters.ts`),
 and core skips its own Claude parsing for each one. The proxy never sends a second copy of an
 adapter `tool_call`: it forwards the frame, adding `_meta.aoe` to it in place when an
@@ -81,9 +83,10 @@ drops its own tailer.
   unless the frame has a diff already. A `tool_call_update` with a heartbeat id
   (`<id>-heartbeat-<N>`) is marked `ephemeral`, so core drops it. This covers only adapters
   that send such ids; the `claude-agent-acp` that core bundles no longer sends them. Frames
-  of a session that is loading produce nothing. Still in core: the AskUserQuestion preview
-  and split and the ExitPlanMode approval plan (agent-of-empires#7837), and the compaction
-  text (the adapter already sends a typed `compaction_update`, so no frame is needed).
+  of a session that is loading produce nothing. Still in core: the approval
+  plan that core 1.31.0 reads from `rawInput.plan` (it does not read `plan_proposal` on a
+  request yet) and the compaction text (the adapter already sends a typed `compaction_update`,
+  so no frame is needed).
 - Fds: fd 9 is passed to the adapter at the same number only when the adapter
   argv has `--env-file /dev/fd/9` or `--env-file=/dev/fd/9` (the sandbox
   contract). A bare `/dev/fd/9` passes nothing, and no other extra fd is passed.

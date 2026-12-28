@@ -147,11 +147,20 @@ export interface PromptFailure {
 /** Sync and pure: emissions are queued before the error response, so core reads them first. */
 export type PromptErrorInterpreter = (failure: PromptFailure) => Emission[];
 
+/**
+ * Changes an adapter request in place (for example a permission request) and returns true, or returns
+ * false to have the line forwarded unchanged. `envelope` adds `v` and a fresh `key` to primitives, ready
+ * to set as a `_meta.aoe`. Sync; a throw fails the run.
+ */
+export type RequestRewriter = (request: Record<string, unknown>, envelope: (aoe: AoePrimitives) => Record<string, unknown>) => boolean;
+
 export interface ProxyOptions {
   pluginId: string;
   command: string;
   args?: string[];
   interpreters?: Interpreter[];
+  /** Run on each adapter request (a `method` and an `id`) before it is forwarded. */
+  rewriteRequest?: RequestRewriter;
   /** Run on each `session/prompt` error response, before it is forwarded. */
   promptErrorInterpreters?: PromptErrorInterpreter[];
   /**
