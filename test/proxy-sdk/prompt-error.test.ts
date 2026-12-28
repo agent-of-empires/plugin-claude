@@ -36,7 +36,7 @@ describe("prompt error interpreters", () => {
     expect(out[0]).toBe(update);
     expect(JSON.parse(out[1]).params.update._meta.aoe).toMatchObject({ turn_error: { kind: "other" }, after_adapter_sequence: 1 });
     expect(out[2]).toBe(error);
-    expect(seen).toEqual([{ sessionId: "s1", error: { code: -32603, message: "Internal error", data: { errorKind: "rate_limit" } } }]);
+    expect(seen).toEqual([{ sessionId: "s1", requestId: 3, error: { code: -32603, message: "Internal error", data: { errorKind: "rate_limit" } } }]);
   });
 
   it("run for an error response that is the adapter's unterminated last line", async () => {
@@ -47,7 +47,7 @@ describe("prompt error interpreters", () => {
     expect(out).toHaveLength(2);
     expect(JSON.parse(out[0]).params.update._meta.aoe).toMatchObject({ turn_error: { kind: "other" } });
     expect(out[1]).toBe(error);
-    expect(seen).toEqual([{ sessionId: "s1", error: { code: -32603, message: "Internal error" } }]);
+    expect(seen).toEqual([{ sessionId: "s1", requestId: 3, error: { code: -32603, message: "Internal error" } }]);
   });
 
   it("run for a prompt the client sends as an unterminated last line", async () => {
@@ -58,7 +58,7 @@ describe("prompt error interpreters", () => {
     expect(out).toHaveLength(2);
     expect(JSON.parse(out[0]).params.update._meta.aoe).toMatchObject({ turn_error: { kind: "other" } });
     expect(out[1]).toBe(error);
-    expect(seen).toEqual([{ sessionId: "s1", error: { code: -32603, message: "Internal error" } }]);
+    expect(seen).toEqual([{ sessionId: "s1", requestId: 3, error: { code: -32603, message: "Internal error" } }]);
   });
 
   it("do not run for a result, another request's error, or an id type mismatch", async () => {

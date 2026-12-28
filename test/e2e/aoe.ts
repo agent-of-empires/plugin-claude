@@ -84,7 +84,7 @@ export function stageSource(dest: string): string {
   return target;
 }
 
-/** Developer env vars that change how aoe finds or starts its daemon; core's e2e harness clears the same ones. */
+/** Developer env vars that change how aoe finds or starts its daemon, runs ACP agents or runs the plugin. */
 const AOE_ENV_VARS = [
   "AGENT_OF_EMPIRES_DEBUG",
   "AOE_LOG_LEVEL",
@@ -94,6 +94,9 @@ const AOE_ENV_VARS = [
   "AOE_DASHBOARD_URL",
   "AOE_SERVE_PORT",
   "AGENT_OF_EMPIRES_PROFILE",
+  "AOE_ACP_ADAPTERS_DIR",
+  "AOE_ACP_NODE",
+  "AOE_CLAUDE_INTERPRETERS",
   "CLAUDE_CONFIG_DIR",
   "NOTIFY_SOCKET",
   "XPC_SERVICE_NAME",
@@ -158,7 +161,7 @@ export function installMarkerStub(home: string, name: string): string {
  * seeded config, and return a runner for the pinned aoe binary inside it. The config
  * dir is created up front so macOS picks the XDG layout, as Linux does.
  */
-export function makeSandbox(aoe: string): AoeSandbox {
+export function makeSandbox(aoe: string, extraEnv: NodeJS.ProcessEnv = {}): AoeSandbox {
   const home = makeThrowawayHome();
   const { binDir, record } = installRecordingClaude(home);
   // A login shell would rebuild PATH and could reach a real `claude` ahead of the stub (macOS
@@ -197,6 +200,7 @@ export function makeSandbox(aoe: string): AoeSandbox {
     PATH: `${binDir}:${process.env.PATH ?? ""}`,
     SHELL: shell,
     AOE_TMUX_SOCKET: path.join(home, "tmux.sock"),
+    ...extraEnv,
   };
   const run = (args: string[]) => spawnSync(aoe, args, { cwd: home, encoding: "utf8", env, timeout: 240_000 });
   return { home, record, run };

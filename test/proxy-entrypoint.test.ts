@@ -167,6 +167,17 @@ describe("claude-proxy", () => {
     expect(JSON.parse(lines(out.stdout)[0]).result._meta.aoe.proxy.handles).toEqual([...HANDLES]);
   });
 
+  it("adds the plan_proposal to an ExitPlanMode request without the interpreters", async () => {
+    const file = join(dir, "exit-plan.ndjson");
+    const params = { sessionId: "s1", toolCall: { toolCallId: "t", name: "ExitPlanMode", rawInput: { plan: "- step" } }, options: [] };
+    writeFileSync(file, JSON.stringify({ jsonrpc: "2.0", id: 5, method: "session/request_permission", params }) + "\n");
+    const out = await run(process.execPath, [PROXY, process.execPath, ACP_ADAPTER, "emit", file, "0"], {
+      env: { ...process.env, AOE_CLAUDE_INTERPRETERS: undefined },
+    });
+    expect(out.code).toBe(0);
+    expect(JSON.parse(lines(out.stdout)[0]).params._meta.aoe.plan_proposal).toEqual({ markdown: "- step" });
+  });
+
   it("relays a real ACP agent with identical lines, apart from the hello", async () => {
     const input = [
       JSON.stringify(initialize),

@@ -45,6 +45,7 @@ export const carrier = (toolCallId: string): Record<string, unknown> => ({ sessi
 
 export class Tracker {
   private readonly tasks = new Map<string, Open>();
+  private readonly timers = new Map<string, ReturnType<typeof setTimeout>>();
   private readonly ttlMs: number;
 
   constructor(private readonly opts: TrackerOptions) {
@@ -100,7 +101,26 @@ export class Tracker {
     };
   }
 
+  /** Calls `run` once after `ms`, unless `cancel`, another call with this key or `dispose` comes first. */
+  schedule(key: string, ms: number, run: () => void): void {
+    this.cancel(key);
+    const timer = setTimeout(() => {
+      this.timers.delete(key);
+      run();
+    }, ms);
+    timer.unref();
+    this.timers.set(key, timer);
+  }
+
+  cancel(key: string): void {
+    clearTimeout(this.timers.get(key));
+    this.timers.delete(key);
+  }
+
   dispose(): void {
+    for (const key of [...this.timers.keys()]) {
+      this.cancel(key);
+    }
     for (const key of [...this.tasks.keys()]) {
       this.close(key);
     }
@@ -190,7 +210,7 @@ export class Tracker {
   }
 
   /** Timers and tailers have no caller to throw to, and an emit after the run ended is ignored. */
-  private send(emission: Emission | null): void {
+  send(emission: Emission | null): void {
     if (!emission) {
       return;
     }

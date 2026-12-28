@@ -57,6 +57,8 @@ jobs:
         run: command -v tmux || { sudo apt-get update && sudo apt-get install -y tmux; }
       - run: npm ci
       - run: npm run build
+      - name: Install Chromium for the dashboard e2e
+        run: npx playwright install --with-deps chromium
       - run: npm run test:e2e
       - run: node scripts/bench-proxy.mjs
       - run: npm run test:e2e:docker
@@ -81,7 +83,7 @@ jobs:
           PR: ${{ github.event.pull_request.number }}
         run: |
           # Paths where macOS behavior differs: tmux, launch, proxy (fd forwarding), scripts, e2e.
-          SENSITIVE='tmux|launch|proxy|^scripts/|^test/e2e/|^tests/|^\.github/workflows/checks\.yml$'
+          SENSITIVE='tmux|launch|proxy|^scripts/|^test/e2e/|^test/fixtures/|^tests/|^\.github/workflows/checks\.yml$'
           run=true
           if labels=$(gh api "repos/$GITHUB_REPOSITORY/issues/$PR/labels" --jq '.[].name') &&
              changed=$(gh api "repos/$GITHUB_REPOSITORY/pulls/$PR" --jq .changed_files) &&

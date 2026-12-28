@@ -31,7 +31,9 @@ built on the SDK in `src/proxy-sdk/` and registers no interpreters unless
 `AOE_CLAUDE_INTERPRETERS=1` (below): it
 relays the adapter's stream byte for byte and adds the `_meta.aoe.proxy` hello to
 the initialize result (plugin id `agent-of-empires.claude`, protocol 2, primitive
-schema 4). The hello's `handles` is empty unless `AOE_CLAUDE_INTERPRETERS=1`; then it
+schema 4). With or without that flag it also adds `_meta.aoe.option_preview` to
+AskUserQuestion options that have a preview, and `_meta.aoe.plan_proposal` to the
+ExitPlanMode permission request. The hello's `handles` is empty unless `AOE_CLAUDE_INTERPRETERS=1`; then it
 lists exactly the primitives the interpreters emit (`HANDLES` in `src/interpreters.ts`),
 and core skips its own Claude parsing for each one. The proxy never sends a second copy of an
 adapter `tool_call`: it forwards the frame, adding `_meta.aoe` to it in place when an
@@ -59,12 +61,18 @@ drops its own tailer.
   `Bash` and `Workflow` tasks, `TaskStop`, `ScheduleWakeup` and `Monitor` become
   `_meta.aoe` lifecycle primitives, and task ends and workflow progress are read from
   Claude's transcript under `CLAUDE_CONFIG_DIR` (else `~/.claude`), or inside the
-  container for a sandbox launch. A `usage_update` that carries `_claude/rateLimit`
-  becomes `rate_limit`, and a `session/prompt` error with a known `errorKind`, or a
-  missing login, becomes a `turn_error` sent just before that error. Both ride on
-  `ephemeral` frames. It is off because core still parses Claude's own
-  `_meta` on a proxied stream and would emit each of these twice. The flag goes away
-  once core gates both that parsing and `spawn_task_tailer` on `is_proxied()`.
+  container for a sandbox launch. A wakeup carries a lease until its wake time, plus 30
+  minutes while its prompt is still open (renewed past an hour), or until a prompt of
+  its session opens or ends before that; core refuses a conversation reset while it is
+  held. A `usage_update` that carries `_claude/rateLimit` becomes `rate_limit`, and a
+  `session/prompt` error with a known `errorKind`, or a missing login, becomes a
+  `turn_error` sent just before that error. Both ride on `ephemeral` frames. A
+  `rate_limit` error also carries its reset time, from its quota report or its message. A
+  reset time is also read from a turn nobody prompted whose whole output is one limit
+  sentence. A sentence with no time and zone parks nothing (agent-of-empires#8047). The
+  flag is off by default because core still parses Claude's own `_meta` on a proxied
+  stream and would emit each of these twice. The flag goes away once core gates both that
+  parsing and `spawn_task_tailer` on `is_proxied()`.
   The same flag turns on the tool-call interpreter
   (`src/interpreters/claude-tool-calls.ts`), which annotates `_meta.aoe` on the adapter's
   own `tool_call`: `parent_tool_call` from `claudeCode.parentToolUseId`, `memory_recall`
@@ -78,9 +86,10 @@ drops its own tailer.
   `session/load`, the tool-call interpreter still annotates replayed `tool_call` frames in place
   because core can seed an empty transcript from them. It does not cache replayed content or
   synthesize Write diff updates (core still reads the original Write metadata), and the lifecycle
-  interpreter does not arm replayed tasks, monitors or wakeups. Still in core: the AskUserQuestion preview
-  and split and the ExitPlanMode approval plan (agent-of-empires#7837), and the compaction
-  text (the adapter already sends a typed `compaction_update`, so no frame is needed).
+  interpreter does not arm replayed tasks, monitors or wakeups. Still in core: the approval
+  plan that core 1.31.0 reads from `rawInput.plan` (it does not read `plan_proposal` on a
+  request yet) and the compaction text (the adapter already sends a typed `compaction_update`,
+  so no frame is needed).
 - Fds: fd 9 is passed to the adapter at the same number only when the adapter
   argv has `--env-file /dev/fd/9` or `--env-file=/dev/fd/9` (the sandbox
   contract). A bare `/dev/fd/9` passes nothing, and no other extra fd is passed.
@@ -152,8 +161,9 @@ scripts/
   bench-proxy.mjs      added latency and peak RSS of claude-proxy (CI parity job)
 test/                  worker-contract and framing tests
 test/interpreters/     interpreter, tailer and tracker tests
-test/e2e/              install smoke, proxy-hello lint-stream check and parity launch cases against the pinned aoe release
-                       (npm run test:e2e, npm run test:parity; both need tmux on PATH)
+test/e2e/              install smoke, proxy-hello lint-stream check, parity launch cases and the subagent child
+                       case against the pinned aoe release (npm run test:e2e, npm run test:parity; both need
+                       tmux on PATH, and on Linux `npx playwright install --with-deps chromium`)
                        *.docker.test.ts run only with npm run test:e2e:docker, which needs
                        Docker; the uninstall case is Linux only
 tests/aoe-pin.toml     the single core pin (version + rev)

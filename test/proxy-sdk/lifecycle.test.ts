@@ -88,6 +88,29 @@ describe("child lifecycle", () => {
     expect(() => h.proxy.leases.acquire({ sessionId: "s", kind: "busy", ttlMs: 1000 })).toThrow(/closed/);
   });
 
+  it("rejects run() and forwards nothing when the request rewriter throws", async () => {
+    const file = join(tempDir(), "out.ndjson");
+    writeFileSync(file, '{"jsonrpc":"2.0","id":1,"method":"session/request_permission","params":{}}\n');
+    const h = start(["emit", file, "0"], {
+      rewriteRequest: () => {
+        throw new Error("boom");
+      },
+    });
+    h.input.end();
+    await expect(h.done).rejects.toThrow(/boom/);
+    expect(h.lines()).toEqual([]);
+  });
+
+  it("forwards a request as is when it is too deeply nested to serialize again", async () => {
+    const file = join(tempDir(), "out.ndjson");
+    const request = `{"jsonrpc":"2.0","id":1,"method":"session/request_permission","params":{"deep":${"[".repeat(20000)}${"]".repeat(20000)}}}`;
+    writeFileSync(file, `${request}\n`);
+    const h = start(["emit", file, "0"], { rewriteRequest: () => true });
+    h.input.end();
+    expect(await h.done).toBe(0);
+    expect(h.lines()).toEqual([request]);
+  });
+
   describe("when stripping an adapter frame throws", () => {
     // JSON.parse accepts this depth but JSON.stringify throws RangeError, so the strip fails.
     const deep = "[".repeat(20000) + "]".repeat(20000);

@@ -2,7 +2,7 @@ import { claudeStoreRoot, hostFileSource, sandboxFileSource } from "./interprete
 import { createClaudeLifecycle } from "./interpreters/claude-lifecycle.js";
 import { createClaudeToolCalls } from "./interpreters/claude-tool-calls.js";
 import { LoadWindow, sniffLines } from "./interpreters/load-window.js";
-import { createRateLimit } from "./interpreters/rate-limit.js";
+import { createRateLimit, TurnLimits } from "./interpreters/rate-limit.js";
 import { createTurnError } from "./interpreters/turn-error.js";
 import { claudeStoreFromArgs } from "./interpreters/sandbox-env.js";
 import { Tracker, type TrackerOptions } from "./interpreters/tracker.js";
@@ -53,17 +53,22 @@ export function buildInterpreters(
   // listener runs before the proxy's own on the same stdin and changes nothing about the relay.
   const loadWindow = new LoadWindow();
   const sniff = sniffLines((line) => loadWindow.onClientLine(line));
+  // The sniffer delivers a line only at LF: flush a final unterminated `session/load` at EOF.
+  const flush = () => sniff(Buffer.from("\n"));
+  process.stdin.on("end", flush);
   process.stdin.on("data", sniff);
+  const limits = new TurnLimits(loadWindow);
   return {
     // The lifecycle interpreter runs first: it feeds the load window every agent frame.
-    interpreters: [createClaudeLifecycle(tracker, Date.now, loadWindow), createRateLimit(loadWindow), createClaudeToolCalls(loadWindow)],
-    promptErrorInterpreters: [createTurnError()],
+    interpreters: [createClaudeLifecycle(tracker, Date.now, loadWindow), createRateLimit(limits), createClaudeToolCalls(loadWindow)],
+    promptErrorInterpreters: [createTurnError(limits)],
     handles: [...HANDLES],
     dispose() {
       // The tailers and renewal timers stop with the session.
       tracker.dispose();
       // The listener left stdin flowing: a failed start never attaches the proxy's own, so nothing else lets the process exit.
       process.stdin.off("data", sniff);
+      process.stdin.off("end", flush);
       process.stdin.pause();
     },
   };

@@ -1,9 +1,11 @@
 #!/usr/bin/env node
 // claude-proxy: the ACP proxy entrypoint the host launches in front of the
 // Claude adapter. Argv contract: `claude-proxy <adapter command> [adapter args...]`,
-// with no `--` separator. It relays the adapter's ACP stream byte for byte and adds
-// the proxy hello to the initialize result.
+// with no `--` separator. It relays the adapter's ACP stream byte for byte, adds the
+// proxy hello to the initialize result and annotates the AskUserQuestion and
+// ExitPlanMode requests.
 
+import { rewriteClaudeRequest } from "./interpreters/claude-requests.js";
 import { buildInterpreters } from "./interpreters.js";
 import { LAUNCH_CONFIG_ENV, readLaunchConfig } from "./launch-config.js";
 import { sandboxFds } from "./proxy-fds.js";
@@ -29,6 +31,8 @@ if (!command) {
     interpreters,
     promptErrorInterpreters,
     handles,
+    // Not behind the interpreters' flag: a rewritten request cannot give core a second event.
+    rewriteRequest: rewriteClaudeRequest,
     env,
     // The sandbox hands its env file over as fd 9 (`--env-file /dev/fd/9`): pass it
     // through at the same number, and only then. Node holds its own fds 3..10 on macOS.
