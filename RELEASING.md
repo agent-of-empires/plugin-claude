@@ -13,10 +13,11 @@ write, but "Read and write permissions" is also recommended (plugin-omp has both
 
 1. Every push to `main` refreshes one `chore(release): X.Y.Z` PR. It bumps
    `package.json` and `aoe-plugin.toml` and writes `CHANGELOG.md`.
-2. GitHub does not start `pull_request` workflows for a PR opened with
-   `GITHUB_TOKEN`, so the release PR has no check runs. The `main` rules require
-   `Lint, type-check, test` and `Validate manifest`: **close and reopen the
-   release PR** to run them, then get code-owner review and merge.
+2. GitHub creates `pull_request` workflow runs for the release PR in an
+   approval-required state. A maintainer with write access must select
+   **Approve workflows to run** in the merge box so the required checks
+   (`Lint, type-check, test` and `Validate manifest`) run, then get code-owner
+   review and merge.
 3. Merging creates the `vX.Y.Z` tag and the GitHub Release.
    `release-please.yml` then calls `release.yml` in the same run. It re-runs the
    checks, refuses a tag that disagrees with `package.json` or `aoe-plugin.toml`,
