@@ -20,9 +20,11 @@ import {
   REPLY_KEY,
   REPLY_NAME,
   SNAPSHOT_NAME,
+  approvalTitle,
   buildApprovalPrompt,
   buildSnapshot,
   canonicalLaunchId,
+  describePermissionSuggestion,
   integrationPaths,
   parseProviderVersion,
   permissionDecision,
@@ -100,6 +102,23 @@ afterEach(() => {
   for (const dir of scratch.splice(0)) rmSync(dir, { recursive: true, force: true });
 });
 
+describe("companion plugin package", () => {
+  it("declares the PermissionRequest command that runs the bridge script", () => {
+    const hooks = JSON.parse(
+      readFileSync(new URL("../../claude-extension/hooks/hooks.json", import.meta.url), "utf8"),
+    ) as { hooks: { PermissionRequest: Array<{ hooks: Array<Record<string, unknown>> }> } };
+    const handlers = hooks.hooks.PermissionRequest.flatMap((group) => group.hooks);
+    expect(handlers).toHaveLength(1);
+    expect(handlers[0]).toMatchObject({
+      type: "command",
+      command: 'node "${CLAUDE_PLUGIN_ROOT}/scripts/permission-request.mjs"',
+      timeout: 600,
+    });
+    expect(handlers[0]).not.toHaveProperty("args");
+    expect(String(handlers[0].command)).toContain("${CLAUDE_PLUGIN_ROOT}/scripts/permission-request.mjs");
+  });
+});
+
 describe("report helpers", () => {
   it("names the report after the plugin id and fixes the schema", () => {
     expect(PLUGIN_ID).toBe("agent-of-empires.claude");
@@ -146,7 +165,9 @@ describe("report helpers", () => {
       hook_event_name: "PermissionRequest",
       tool_name: "Bash",
       tool_input: { command: "rm -rf node_modules" },
-      permission_suggestions: [{ type: "addRules", behavior: "allow", destination: "session", rules: [] }],
+      permission_suggestions: [
+        { type: "addRules", behavior: "allow", destination: "session", rules: [{ toolName: "Bash", ruleContent: "rm -rf node_modules" }] },
+      ],
     };
     expect(shouldPublishApproval(input)).toBe(true);
     expect(shouldPublishApproval({ ...input, permission_mode: "dontAsk" })).toBe(false);
@@ -156,11 +177,105 @@ describe("report helpers", () => {
     expect(prompt).toEqual({
       kind: "approval",
       id: "perm-1",
-      title: "Allow Bash: rm -rf node_modules?",
+      title:
+        "Allow Bash: rm -rf node_modules? Always allows: allow Bash(rm -rf node_modules) in this session only.",
       allow_always: true,
     });
-    expect(buildApprovalPrompt({ ...input, permission_suggestions: [] }, "perm-2").allow_always).toBe(false);
+    const noAlways = buildApprovalPrompt({ ...input, permission_suggestions: [] }, "perm-2");
+    expect(noAlways).toEqual({
+      kind: "approval",
+      id: "perm-2",
+      title: "Allow Bash: rm -rf node_modules?",
+      allow_always: false,
+    });
     expect(permissionSuggestions({ permission_suggestions: "no" })).toEqual([]);
+  });
+
+  it("publishes the full command without clipping", () => {
+    const command = `echo ${'a'.repeat(300)} && rm -rf /important`;
+    const prompt = buildApprovalPrompt(
+      { tool_name: "Bash", tool_input: { command }, permission_suggestions: [] },
+      "perm-long",
+    );
+    expect(prompt.title).toBe(`Allow Bash: ${command}?`);
+    expect(prompt.title).not.toContain("…");
+    expect(approvalTitle({ tool_name: "Bash", tool_input: { command } })).toContain(command);
+    const report = prepareApprovalReport(
+      {
+        hook_event_name: "PermissionRequest",
+        tool_name: "Bash",
+        tool_input: { command },
+        session_id: SESSION_ID,
+      },
+      {
+        env: {},
+        instanceId: "inst-1",
+        providerVersion: "2.1.337",
+        writerPid: 1,
+        promptId: "perm-long",
+      },
+    );
+    expect(report?.snapshot.prompt?.title).toContain(command);
+  });
+
+  it("does not publish an approval whose full input exceeds the report limit", () => {
+    const input = {
+      hook_event_name: "PermissionRequest",
+      tool_name: "Bash",
+      tool_input: { command: `echo ${'x'.repeat(70_000)}` },
+      session_id: SESSION_ID,
+    };
+    expect(
+      prepareApprovalReport(input, {
+        env: {},
+        instanceId: "inst-1",
+        providerVersion: "2.1.337",
+        writerPid: 1,
+        promptId: "perm-huge",
+      }),
+    ).toBeUndefined();
+  });
+
+  it("exposes the destination and scope of every allow-always suggestion", () => {
+    const sessionRule = { type: "addRules", behavior: "allow", destination: "session", rules: [{ toolName: "Bash", ruleContent: "ls" }] };
+    const localRule = { ...sessionRule, destination: "localSettings" };
+    const wrap = (suggestions: unknown[]) => ({
+      tool_name: "Bash",
+      tool_input: { command: "ls" },
+      permission_suggestions: suggestions,
+    });
+    const sessionPrompt = buildApprovalPrompt(wrap([sessionRule]), "perm-s");
+    const localPrompt = buildApprovalPrompt(wrap([localRule]), "perm-l");
+    expect(sessionPrompt.allow_always).toBe(true);
+    expect(sessionPrompt.title).toContain("this session only");
+    expect(localPrompt.allow_always).toBe(true);
+    expect(localPrompt.title).toContain("local settings (persists for this project, local machine only)");
+    expect(localPrompt.title).not.toBe(sessionPrompt.title);
+    expect(buildApprovalPrompt(wrap([localRule, sessionRule]), "perm-b").title).toContain(";");
+    expect(
+      describePermissionSuggestion({ type: "setMode", mode: "acceptEdits", destination: "session" }),
+    ).toBe("set permission mode to acceptEdits in this session only");
+    expect(
+      describePermissionSuggestion({ type: "addDirectories", destination: "projectSettings", directories: ["/tmp"] }),
+    ).toBe("add directories /tmp in project settings (persists for this project, shared)");
+    expect(describePermissionSuggestion({ type: "addRules", behavior: "allow", destination: "session", rules: [{ toolName: "Bash", ruleContent: "ls" }], extra: true })).toBeUndefined();
+  });
+
+  it("does not offer allow always when a suggestion cannot be described in full", () => {
+    const unknown = { type: "unknownUpdate", destination: "session" };
+    const prompt = buildApprovalPrompt(
+      {
+        tool_name: "Bash",
+        tool_input: { command: "ls" },
+        permission_suggestions: [unknown],
+      },
+      "perm-unknown",
+    );
+    expect(prompt).toEqual({ kind: "approval", id: "perm-unknown", title: "Allow Bash: ls?", allow_always: false });
+    const suggestionFailure = { ...prompt, allow_always: true };
+    expect(
+      permissionDecision(suggestionFailure, { kind: "approval", choice: "allow_always" }, { command: "ls" }, [unknown]),
+    ).toBeUndefined();
   });
 
   it("builds the waiting snapshot with non-empty reply keys", () => {
@@ -219,7 +334,9 @@ describe("report helpers", () => {
   it("turns an approval choice into a PermissionRequest decision", () => {
     const prompt = { kind: "approval", id: "perm-1", title: "Allow Bash", allow_always: true };
     const toolInput = { command: "ls" };
-    const suggestions = [{ type: "addRules", behavior: "allow", destination: "session", rules: [] }];
+    const suggestions = [
+      { type: "addRules", behavior: "allow", destination: "session", rules: [{ toolName: "Bash", ruleContent: "ls" }] },
+    ];
     expect(permissionDecision(prompt, { kind: "approval", choice: "allow" }, toolInput, suggestions)).toEqual({
       hookSpecificOutput: {
         hookEventName: "PermissionRequest",
@@ -383,7 +500,8 @@ describe("PermissionRequest hook process", () => {
       reply_keys: [REPLY_KEY],
       prompt: {
         kind: "approval",
-        title: "Allow Bash: rm -rf node_modules?",
+        title:
+          "Allow Bash: rm -rf node_modules? Always allows: allow Bash(rm -rf node_modules) in local settings (persists for this project, local machine only).",
         allow_always: true,
       },
     });

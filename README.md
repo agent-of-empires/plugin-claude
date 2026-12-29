@@ -142,16 +142,25 @@ hooks, trust data and companion extension.
 ## Pane approvals
 
 `replies = true` and `[agent_integrations.extension]` ship the Claude Code companion
-extension in `claude-extension/` under `~/.claude/skills/agent-of-empires-claude/`, where
-Claude Code loads it as a plugin without a marketplace. Its `PermissionRequest` hook
-(`scripts/permission-request.mjs`) writes the pending approval to
+extension in `claude-extension/` under `~/.claude/skills/agent-of-empires-claude/`. Claude
+Code's skills-directory plugin loader auto-loads that directory because it holds
+`.claude-plugin/plugin.json` and `hooks/hooks.json`; no marketplace or separate register
+step is needed. `claude plugin list` shows it as `agent-of-empires-claude@skills-dir`
+(loaded) and `claude plugin details agent-of-empires-claude@skills-dir` lists its
+`PermissionRequest` hook (checked on Claude Code 2.1.358). Its `PermissionRequest` hook
+(`scripts/permission-request.mjs`, invoked by the shell-form `command` string in
+`hooks/hooks.json`) writes the pending approval to
 `integration-agent-of-empires.claude.json` in the session's hook directory with
-`reply_keys = ["F12"]` and refreshes it every 5 seconds. The host shows the prompt and
-writes `integration-agent-of-empires.claude.reply.json` when the user answers; the hook
-reads that reply, answers the permission in-process (allow, allow always with the
-permission suggestions, or deny) and removes the report and reply files. It does not
-publish for `AskUserQuestion`, for `dontAsk`/`bypassPermissions`, outside an AoE instance,
-or for a conversation the session-id sidecar names differently.
+`reply_keys = ["F12"]` and refreshes it every 5 seconds. The report title carries the full
+operation without clipping; if the full prompt cannot fit the 64 KiB report, the hook
+publishes nothing and Claude keeps its own dialog. When Claude offers permission
+suggestions, the title also states each destination (persistence) and rule scope that
+allow always grants; it does not offer allow always when a suggestion cannot be stated in
+full. The host shows the prompt and writes `integration-agent-of-empires.claude.reply.json`
+when the user answers; the hook reads that reply, answers the permission in-process (allow,
+allow always with the permission suggestions, or deny) and removes the report and reply
+files. It does not publish for `AskUserQuestion`, for `dontAsk`/`bypassPermissions`, outside
+an AoE instance, or for a conversation the session-id sidecar names differently.
 
 The built-in `reply_fallback` keys (`1`, `2`, `3`) are gone because the manifest refuses
 them with native replies enabled. Without the extension installed, no prompt is

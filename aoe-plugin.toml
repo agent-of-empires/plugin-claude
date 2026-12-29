@@ -76,9 +76,12 @@ command = "claude"
 provider_versions = [">=1.0.0"]
 # The companion extension publishes the pending permission prompt in its integration report so
 # the host can show and answer it from the TUI or the Web dashboard, like any reply-enabled
-# provider. Its PermissionRequest hook refreshes the report while the prompt waits and answers
-# the reply file in-process. `reply_fallback` is refused with native replies enabled, so the
-# built-in 1/2/3 keystrokes are gone; a prompt no extension publishes keeps Claude's own dialog.
+# provider. The report carries the full operation and the destination and scope of every
+# allow-always grant (or omits allow-always when a grant cannot be stated); a prompt too large for
+# the 64 KiB report is left to Claude's own dialog. Its PermissionRequest hook refreshes the
+# report while the prompt waits and answers the reply file in-process. `reply_fallback` is
+# refused with native replies enabled, so the built-in 1/2/3 keystrokes are gone; a prompt no
+# extension publishes keeps Claude's own dialog.
 replies = true
 
 [agent_integrations.launch]
@@ -106,10 +109,12 @@ pointer = "/projects/{path}/hasTrustDialogAccepted"
 value = true
 sandbox = "always"
 
-# The companion extension is a Claude Code plugin under ~/.claude/skills/. Claude Code loads a
-# plugin placed there without a marketplace, so its PermissionRequest hook writes the
-# integration report and answers the reply file. The extension is offered once per Claude config
-# directory; without it, nothing publishes a prompt and the terminal dialog stays as it was.
+# The companion extension is a Claude Code plugin under ~/.claude/skills/<name>/. Claude Code's
+# skills-directory plugin loader auto-loads it without a marketplace or a separate register step
+# (claude plugin list shows <name>@skills-dir as loaded, and claude plugin details lists its
+# PermissionRequest hook; checked on 2.1.358). Its PermissionRequest hook writes the integration
+# report and answers the reply file. The extension is offered once per Claude config directory;
+# without it, nothing publishes a prompt and the terminal dialog stays as it was.
 [agent_integrations.extension]
 config_dir = ".claude"
 config_dir_env_var = "CLAUDE_CONFIG_DIR"

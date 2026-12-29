@@ -148,18 +148,103 @@ function compactDetail(toolInput) {
   }
 }
 
-function clip(text, max) {
-  return text.length <= max ? text : `${text.slice(0, max - 1)}…`;
-}
-
-export function approvalTitle(input) {
+export function approvalTitle(input, alwaysScope) {
   const tool = typeof input.tool_name === "string" ? input.tool_name : "tool";
-  const detail = clip(compactDetail(input.tool_input).replace(/\s+/g, " "), 160);
-  return clip(detail === "" ? `Allow ${tool}?` : `Allow ${tool}: ${detail}?`, 256);
+  // Publish the whole operation. The host report has no separate detail field,
+  // and an approval must show everything it authorizes, so never clip here.
+  const detail = compactDetail(input.tool_input).replace(/\s+/g, " ").trim();
+  const base = detail === "" ? `Allow ${tool}?` : `Allow ${tool}: ${detail}?`;
+  return alwaysScope ? `${base} Always allows: ${alwaysScope}.` : base;
 }
 
 export function permissionSuggestions(input) {
   return Array.isArray(input.permission_suggestions) ? input.permission_suggestions.filter(isRecord) : [];
+}
+
+const DESTINATIONS = new Map([
+  ["userSettings", "user settings (persists for all projects)"],
+  ["projectSettings", "project settings (persists for this project, shared)"],
+  ["localSettings", "local settings (persists for this project, local machine only)"],
+  ["session", "this session only"],
+  ["cliArg", "this session only (command line)"],
+]);
+
+function destinationText(destination) {
+  if (typeof destination !== "string" || destination === "") return undefined;
+  return DESTINATIONS.get(destination) ?? destination;
+}
+
+function onlyKeys(value, keys) {
+  return Object.keys(value).every((key) => keys.includes(key));
+}
+
+function ruleText(rule) {
+  if (!isRecord(rule) || !onlyKeys(rule, ["toolName", "ruleContent"])) return undefined;
+  if (typeof rule.toolName !== "string" || rule.toolName === "") return undefined;
+  if (rule.ruleContent === undefined) return rule.toolName;
+  if (typeof rule.ruleContent !== "string") return undefined;
+  return `${rule.toolName}(${rule.ruleContent})`;
+}
+
+/// One permission suggestion as approver-readable text that keeps its destination
+/// (persistence) and full rule or directory scope. Returns undefined for an
+/// unknown shape so the caller does not offer a grant it cannot describe.
+export function describePermissionSuggestion(suggestion) {
+  if (!isRecord(suggestion) || typeof suggestion.type !== "string") return undefined;
+  const destination = destinationText(suggestion.destination);
+  if (destination === undefined) return undefined;
+  if (suggestion.type === "addRules") {
+    if (!onlyKeys(suggestion, ["type", "behavior", "destination", "rules"])) return undefined;
+    if (!["allow", "deny", "ask"].includes(suggestion.behavior)) return undefined;
+    if (!Array.isArray(suggestion.rules) || suggestion.rules.length === 0) return undefined;
+    const rules = [];
+    for (const rule of suggestion.rules) {
+      const text = ruleText(rule);
+      if (text === undefined) return undefined;
+      rules.push(text);
+    }
+    return `${suggestion.behavior} ${rules.join(", ")} in ${destination}`;
+  }
+  if (suggestion.type === "removeRules") {
+    if (!onlyKeys(suggestion, ["type", "behavior", "destination", "rules"])) return undefined;
+    if (suggestion.behavior !== undefined && !["allow", "deny", "ask"].includes(suggestion.behavior)) {
+      return undefined;
+    }
+    if (!Array.isArray(suggestion.rules) || suggestion.rules.length === 0) return undefined;
+    const rules = [];
+    for (const rule of suggestion.rules) {
+      const text = ruleText(rule);
+      if (text === undefined) return undefined;
+      rules.push(text);
+    }
+    return `remove rules ${rules.join(", ")} in ${destination}`;
+  }
+  if (suggestion.type === "setMode") {
+    if (!onlyKeys(suggestion, ["type", "mode", "destination"])) return undefined;
+    if (typeof suggestion.mode !== "string" || suggestion.mode === "") return undefined;
+    return `set permission mode to ${suggestion.mode} in ${destination}`;
+  }
+  if (suggestion.type === "addDirectories" || suggestion.type === "removeDirectories") {
+    if (!onlyKeys(suggestion, ["type", "destination", "directories"])) return undefined;
+    if (!Array.isArray(suggestion.directories) || suggestion.directories.length === 0) return undefined;
+    if (!suggestion.directories.every((dir) => typeof dir === "string" && dir !== "")) return undefined;
+    const verb = suggestion.type === "addDirectories" ? "add" : "remove";
+    return `${verb} directories ${suggestion.directories.join(", ")} in ${destination}`;
+  }
+  return undefined;
+}
+
+/// The full scope every allow-always suggestion grants, or undefined when any
+/// suggestion cannot be rendered completely.
+export function permissionAlwaysScope(suggestions) {
+  if (!Array.isArray(suggestions) || suggestions.length === 0) return undefined;
+  const parts = [];
+  for (const suggestion of suggestions) {
+    const text = describePermissionSuggestion(suggestion);
+    if (text === undefined) return undefined;
+    parts.push(text);
+  }
+  return parts.join("; ");
 }
 
 export function shouldPublishApproval(input) {
@@ -172,11 +257,13 @@ export function shouldPublishApproval(input) {
 
 export function buildApprovalPrompt(input, id) {
   const suggestions = permissionSuggestions(input);
+  const alwaysScope = permissionAlwaysScope(suggestions);
   return {
     kind: "approval",
     id,
-    title: approvalTitle(input),
-    allow_always: suggestions.length > 0,
+    title: approvalTitle(input, alwaysScope),
+    // Offer allow always only when the report states every granted scope.
+    allow_always: alwaysScope !== undefined,
   };
 }
 
@@ -298,6 +385,9 @@ export function prepareApprovalReport(input, { env, instanceId, providerVersion,
     revision: 1,
     prompt,
   });
+  // A prompt that cannot fit the report cannot be shown in full. Leave it to
+  // Claude's native dialog instead of publishing a partial approval.
+  if (Buffer.byteLength(JSON.stringify(snapshot), "utf8") > MAX_REPORT_BYTES) return undefined;
   return { snapshot, prompt, sessionId };
 }
 
@@ -348,7 +438,11 @@ export function permissionDecision(prompt, reply, toolInput, suggestions) {
     };
   }
   if (choice !== "allow" && choice !== "allow_always") return undefined;
-  if (choice === "allow_always" && prompt.allow_always !== true) return undefined;
+  if (choice === "allow_always") {
+    if (prompt.allow_always !== true || permissionAlwaysScope(suggestions) === undefined) {
+      return undefined;
+    }
+  }
   const decision = { behavior: "allow", updatedInput: isRecord(toolInput) ? toolInput : {} };
   if (choice === "allow_always") {
     const updates = (Array.isArray(suggestions) ? suggestions : []).filter(isRecord);
