@@ -120,7 +120,12 @@ function resetOf(prose: string, now: number): number | null {
   return next - now <= MAX_AHEAD_MS ? next : null;
 }
 
-/** The rejected window the prose names, or null when its reset cannot be read: core keeps no window without one. */
+/** The rejected window the prose names with no reset, for a sentence whose reset cannot be read. */
+export function limitWithoutReset(prose: string): RateLimit {
+  return { status: "rejected", resets_at: null, window: windowOf(prose), overage: null };
+}
+
+/** The rejected window the prose names, or null when its reset cannot be read. */
 export function limitFromText(prose: string, now: number): RateLimit | null {
   const window = windowOf(prose);
   const reset = resetOf(prose, now);

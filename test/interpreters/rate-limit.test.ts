@@ -97,9 +97,9 @@ describe("a limit that comes only as text", () => {
     return { interpret, sent, prompt, answer, wait };
   };
 
-  it("sends the window on an ephemeral frame, also when the sentence comes in chunks", () => {
+  it("sends the window on an ephemeral frame, and dates it once the sentence names its reset", () => {
     const { interpret } = setup();
-    expect(interpret(text("\n You've hit your 5-hour limit"))).toEqual([]);
+    expect(interpret(text("\n You've hit your 5-hour limit")).map((e) => e.aoe.rate_limit)).toEqual([{ ...REJECTED, resets_at: null }]);
     const out = interpret(text(" · resets 1pm (UTC)"));
     expect(out).toHaveLength(1);
     expect(out[0].update).toEqual({ sessionUpdate: "agent_message_chunk", content: { type: "text", text: "" } });
@@ -116,9 +116,18 @@ describe("a limit that comes only as text", () => {
     expect(sent(text(`\n ${NOTICE}`), text(`\n ${NOTICE}`))).toEqual([REJECTED, REJECTED]);
   });
 
-  it("still takes the window back after a rejection with no reset, which core ignores", () => {
+  it("sends Claude's rejection with no reset again after taking the window back", () => {
     const bare = { status: "rejected", resets_at: null, window: "five_hour", overage: null };
-    expect(setup().sent(text(NOTICE), report("rejected", "five_hour", 0), tool)).toEqual([REJECTED, bare, TAKEN_BACK]);
+    const unreported = report("rejected", "five_hour", 0);
+    expect(setup().sent(text(NOTICE), unreported, tool)).toEqual([REJECTED, bare, TAKEN_BACK, bare]);
+    expect(setup().sent(unreported, text(NOTICE), tool)).toEqual([bare, REJECTED, TAKEN_BACK, bare]);
+    // A later report of the window replaces it.
+    for (const later of [report("allowed", "five_hour"), report("rejected", "five_hour", 1)]) {
+      const out = setup().sent(unreported, later, text(NOTICE), tool);
+      expect(out.slice(2)).toEqual([REJECTED, TAKEN_BACK]);
+    }
+    // Another window's report stays where it is.
+    expect(setup().sent(report("rejected", "seven_day", 0), text(NOTICE), tool).slice(1)).toEqual([REJECTED, TAKEN_BACK]);
   });
 
   it("takes the window back when the turn goes on", () => {
@@ -166,9 +175,16 @@ describe("a limit that comes only as text", () => {
     expect(setup().sent(text(NOTICE), text(" ".repeat(900)), text(" "))).toEqual([REJECTED, TAKEN_BACK]);
   });
 
-  it("sends nothing without a reset it can read", () => {
-    const { sent } = setup();
-    expect(sent(text("You've hit your limit"), done, text("You've hit your limit · resets 3pm"))).toEqual([]);
+  it("sends a window with no reset when it cannot read one, and takes it back", () => {
+    const bare = { status: "rejected", resets_at: null, window: null, overage: null };
+    const taken = { status: "allowed", resets_at: null, window: null, overage: null };
+    for (const notice of ["You've hit your limit", "You've hit your limit · resets 3pm"]) {
+      expect(setup().sent(text(notice), tool)).toEqual([bare, taken]);
+    }
+    // A five-hour window cannot reset this far out.
+    expect(setup().sent(text("You've hit your 5-hour limit · resets 6pm (UTC)"))).toEqual([{ ...REJECTED, resets_at: null }]);
+    // Claude's own closed window still wins.
+    expect(setup().sent(report("rejected", "seven_day"), text("You've hit your limit"))).toHaveLength(1);
   });
 
   it("reads no text of a prompted turn, and reads it again once that ended", () => {
