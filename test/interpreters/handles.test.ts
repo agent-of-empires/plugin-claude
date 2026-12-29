@@ -1,7 +1,7 @@
 // The hello's `handles` must equal what the interpreters emit: core drops the connection on an
 // unclaimed primitive (ContractViolation) and loses the data of a claimed one that never comes.
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { HANDLES } from "../../src/interpreters";
+import { DEFAULT_HANDLES, HANDLES } from "../../src/interpreters";
 import { createClaudeLifecycle } from "../../src/interpreters/claude-lifecycle";
 import { createClaudeToolCalls } from "../../src/interpreters/claude-tool-calls";
 import { createRateLimit } from "../../src/interpreters/rate-limit";
@@ -40,6 +40,24 @@ describe("handles", () => {
     if (HANDLES.includes("monitor")) {
       expect(HANDLES).toContain("background_task");
     }
+  });
+
+  it("without the flag, equals the set of primitives the tool-call interpreter emits", () => {
+    const toolCalls = createClaudeToolCalls(undefined, false);
+    const emitted = [
+      frame({ sessionUpdate: "tool_call", toolCallId: "tc-1", title: "ExitPlanMode", rawInput: { plan: "- a" }, _meta: { claudeCode: { parentToolUseId: "p" } } }),
+      frame({ sessionUpdate: "tool_call", toolCallId: "tc-2", title: "memory_recall", _meta: { claudeCode: { toolName: "memory_recall" } } }),
+      frame({ sessionUpdate: "tool_call", toolCallId: "tc-3", title: "Workflow" }),
+      metadata("tc-4", "Write", { type: "create", filePath: "/f", content: "x" }),
+      metadata("tc-5", "Bash", { backgroundTaskId: "b1" }),
+      frame({ sessionUpdate: "tool_call_update", toolCallId: "tc-1-heartbeat-1" }),
+    ].flatMap((f) => toolCalls(f));
+    expect(emitted).toEqual([
+      { annotate: { parent_tool_call: "p" } },
+      { annotate: { memory_recall: { mode: "recall" } } },
+      { annotate: { ephemeral: true } },
+    ]);
+    expect([...new Set(emitted.flatMap(claimed))].sort()).toEqual([...DEFAULT_HANDLES].sort());
   });
 
   it("equals the set of primitives the interpreters emit", () => {

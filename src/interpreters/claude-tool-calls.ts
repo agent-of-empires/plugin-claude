@@ -12,6 +12,7 @@
 // `tool_call`. The diff rides on a separate `tool_call_update` whose only change is the
 // `content`, with an empty `aoe`. A `<id>-heartbeat-<N>` update is annotated `ephemeral`
 // (core filters these ids itself too).
+// Without AOE_CLAUDE_INTERPRETERS only parent_tool_call, memory_recall and ephemeral are sent.
 // Staying in core: compaction text (the adapter sends a typed update). The AskUserQuestion and
 // ExitPlanMode requests are in claude-requests.ts; core 1.31.0 still reads the approval plan
 // from `rawInput.plan`.
@@ -71,7 +72,7 @@ function memoryRecall(claude: Record<string, unknown>, update: Record<string, un
   return { mode, ...(paths.length > 0 && { paths }), ...(synthesized !== "" && { synthesized_text: synthesized }) };
 }
 
-function toolCallPrimitives(update: Record<string, unknown>, claude: Record<string, unknown> | null): AoePrimitives {
+function toolCallPrimitives(update: Record<string, unknown>, claude: Record<string, unknown> | null, all: boolean): AoePrimitives {
   const aoe: AoePrimitives = {};
   const parent = claude?.parentToolUseId;
   if (typeof parent === "string" && parent !== "") {
@@ -79,6 +80,9 @@ function toolCallPrimitives(update: Record<string, unknown>, claude: Record<stri
   }
   if (claude?.toolName === "memory_recall") {
     aoe.memory_recall = memoryRecall(claude, update);
+  }
+  if (!all) {
+    return aoe;
   }
   const title = text(update.title);
   const raw = update.rawInput;
@@ -112,9 +116,10 @@ function writeDiff(retained: unknown[], claude: Record<string, unknown> | null):
 
 /**
  * Pure and sync. While `loadWindow` says a session is loading, its frames are a
- * replay of old tool calls and emit nothing (core drops them too).
+ * replay of old tool calls and emit nothing (core drops them too). With `all` false, it
+ * leaves plans, presentations and Write diffs to core.
  */
-export function createClaudeToolCalls(loadWindow?: LoadWindow): Interpreter {
+export function createClaudeToolCalls(loadWindow?: LoadWindow, all = true): Interpreter {
   // The content each tool holds so far: an update without `content` leaves it unchanged, and ours replaces it.
   const held = new Map<string, unknown[]>();
   return (frame: Frame): Array<Emission | Annotation> => {
@@ -137,7 +142,7 @@ export function createClaudeToolCalls(loadWindow?: LoadWindow): Interpreter {
       return [{ annotate: { ephemeral: true } }];
     }
     const key = `${sessionId}:${toolCallId}`;
-    if (Array.isArray(update.content)) {
+    if (all && Array.isArray(update.content)) {
       held.delete(key);
       held.set(key, update.content);
       if (held.size > HELD_TOOLS) {
@@ -148,10 +153,10 @@ export function createClaudeToolCalls(loadWindow?: LoadWindow): Interpreter {
     const claude = meta && isObject(meta.claudeCode) ? meta.claudeCode : null;
 
     if (update.sessionUpdate === "tool_call") {
-      const aoe = toolCallPrimitives(update, claude);
+      const aoe = toolCallPrimitives(update, claude, all);
       return Object.keys(aoe).length > 0 ? [{ annotate: aoe }] : [];
     }
-    if (update.sessionUpdate === "tool_call_update") {
+    if (all && update.sessionUpdate === "tool_call_update") {
       const content = writeDiff(held.get(key) ?? [], claude);
       return content ? [{ sessionId, update: { sessionUpdate: "tool_call_update", toolCallId, content }, aoe: {} }] : [];
     }
