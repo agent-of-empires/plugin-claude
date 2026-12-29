@@ -18,7 +18,8 @@
 # Common gap (core v1.31.0): basic `launch.resume` and `launch.capture` predate plugin API 52,
 # core #7485 added `launch.capture.preassign` (needs a `flag_pair` `resume` and the
 # `extension_sidecar` backend) at API 62, and core #7660 added `launch.resume_command` and
-# `launch.managed_argv` at API 72. This plugin declares no resume or capture. The plugin capture
+# `launch.managed_argv` at API 72. This plugin declares `resume_command` only, no resume argv or
+# capture. The plugin capture
 # backends are only `omp` or `extension_sidecar`, and declaring capture makes core skip native store
 # routing (CLAUDE_CONFIG_DIR; src/session/instance/execution.rs:2330-2340 at v1.31.0), which
 # conflicts with the store test below. Fork declarations (core #5314) are still open.

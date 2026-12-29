@@ -320,9 +320,9 @@ mod tests {
         // provider version range (the fallback has none).
         const PLUGIN_ONLY: &[&str] = &["acp", "profile", "detection", "provider_versions"];
         // Declared by the fallback only: the plugin does not declare them yet
-        // (resume, sandbox mounts; tracked in #3 and #4). Drop an entry when it lands.
+        // (managed argv, sandbox mounts, store; tracked in #3, #4 and #12).
+        // Drop an entry when it lands.
         const FALLBACK_ONLY: &[&str] = &[
-            "launch.resume_command",
             "launch.managed_argv",
             "sandbox_mounts",
             "store",

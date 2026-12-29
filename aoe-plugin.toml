@@ -52,20 +52,21 @@ platforms = ["linux", "macos"]
 
 # Claude tool claim: this entry declares the bundled `claude` terminal tool's launch,
 # reply fallback, hook and trust data (copied from core's offline fallback,
-# assets/agents/claude.toml; sandbox mounts, resume, capture and fork are NOT
+# assets/agents/claude.toml; sandbox mounts, managed argv, resume argv, capture and fork are NOT
 # declared here; pane detection is a 12-rule approximation, see the detection table), and an `acp` table that replaces its built-in ACP agents (`acp.id` must equal the tool
 # name). The adapter, its env and its compat checks stay with the host's bundled
 # claude-agent-acp, so none are declared here. The proxy command is plugin-relative,
 # written by scripts/write-aoe-wrapper.mjs.
 # Interim cost: while this plugin claims the terminal tool, new claude sessions get no
-# --resume/--session-id and no conversation id capture (not declared yet; tracked
-# in #3 and core #5313/#5314), and no sandbox mounts (tracked in #4). Every sandboxed claude
-# launch gets a staged config directory at /root/.claude holding only the AoE hooks and the
-# trust record (the host ~/.claude files are not copied), and existing sandboxed sessions with
-# a bundled resume binding also cannot resume (needs core and #4). Hook installation also
-# becomes strict under a plugin declaration: a malformed ~/.claude/settings.json now fails the
-# hook install instead of being read as empty (the bundled fallback is non-strict). Do not
-# feature or release the plugin before #3 and #4 land.
+# --resume/--session-id and no conversation id capture. Core 1.31.0 accepts those declarations,
+# but with capture it stops routing the Claude config directory, and a session that was never
+# prompted fails its first restart. Both wait for the next core release (core #7641 and #8021;
+# tracked in #3). Sandboxed launches keep the fallback's mounts, but core 1.31.0 mounts neither
+# the declared hooks nor the declared trust record over them (core #8471). Existing sandboxed
+# sessions with a bundled resume binding also cannot resume (needs core and #4). Hook
+# installation also becomes strict under a plugin declaration: a malformed
+# ~/.claude/settings.json now fails the hook install instead of being read as empty (the bundled
+# fallback is non-strict). Do not feature or release the plugin before #3 and #4 land.
 [[agent_integrations]]
 tool = "claude"
 display_name = "Claude Code"
@@ -79,6 +80,7 @@ oneshot_flag = "-p"
 model_flag = "--model"
 session_name_flag = "--name"
 oneshot_cheap_model = "haiku"
+resume_command = "/resume {id}"
 instruction_flag = "--append-system-prompt {}"
 install_hint = "npm install -g @anthropic-ai/claude-code"
 send_keys_enter_delay_ms = 150

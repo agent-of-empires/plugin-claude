@@ -129,13 +129,13 @@ The manifest claims the bundled `claude` terminal tool and declares its launch, 
 fallback, hooks and trust data.
 
 - Interim cost of claiming the terminal tool: new claude sessions get no
-  `--resume`/`--session-id` and no conversation id capture (the plugin cannot declare
-  them yet; tracked in #3 and core #5313/#5314), and no sandbox mounts (tracked
-  in #4). While the plugin claims the tool, every sandboxed claude launch gets a staged
-  config directory at `/root/.claude` that holds only the AoE hooks and the trust record;
-  the host `~/.claude` files (credentials, settings, transcripts) are not copied. Existing
-  sandboxed sessions with a bundled resume binding also cannot resume (needs core and #4).
-  Hook installation also becomes strict under a plugin declaration: a malformed
+  `--resume`/`--session-id` and no conversation id capture. Core 1.31.0 accepts those
+  declarations, but with capture it stops routing the Claude config directory, and a session
+  that was never prompted fails its first restart. Both wait for the next core release (core
+  #7641 and #8021; tracked in #3). Sandboxed launches keep the fallback's mounts, but core
+  1.31.0 mounts neither the declared hooks nor the declared trust record over them (core
+  #8471). Existing sandboxed sessions with a bundled resume binding also cannot resume (needs
+  core and #4). Hook installation also becomes strict under a plugin declaration: a malformed
   `~/.claude/settings.json` now fails the hook install instead of being read as empty (the
   bundled fallback is non-strict). Do not feature or release the plugin before #3 and #4 land.
 
