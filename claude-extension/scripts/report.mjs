@@ -1,0 +1,363 @@
+// Provider report and reply primitives for the Claude Code companion extension.
+//
+// The host reads `integration-<plugin id>.json` from the session's private hook
+// directory (`/tmp/aoe-hooks-<effective uid>/<instance id>/`, or the directory in
+// `AOE_INTEGRATION_DIR` inside a sandbox) and writes
+// `integration-<plugin id>.reply.json` there when the user answers the prompt.
+// See docs/plugin-api.md "Report and reply files" in agent-of-empires.
+
+import { randomBytes, randomUUID } from "node:crypto";
+import {
+  closeSync,
+  constants,
+  fchmodSync,
+  fstatSync,
+  fsyncSync,
+  lstatSync,
+  mkdirSync,
+  openSync,
+  readFileSync,
+  renameSync,
+  unlinkSync,
+  writeSync,
+} from "node:fs";
+import path from "node:path";
+
+/** Must match `id` in aoe-plugin.toml: the report file is named after it. */
+export const PLUGIN_ID = "agent-of-empires.claude";
+export const SCHEMA_VERSION = 1;
+export const SNAPSHOT_NAME = `integration-${PLUGIN_ID}.json`;
+export const REPLY_NAME = `integration-${PLUGIN_ID}.reply.json`;
+/** The wake key the host sends after writing a reply. The hook answers in-process. */
+export const REPLY_KEY = "F12";
+export const HEARTBEAT_MS = 5_000;
+export const POLL_MS = 200;
+export const MAX_REPORT_BYTES = 64 * 1024;
+export const FALLBACK_PROVIDER_VERSION = "1.0.0";
+export const SESSION_SOURCE_ENV = "AOE_SESSION_SOURCE";
+export const INTEGRATION_DIR_ENV = "AOE_INTEGRATION_DIR";
+export const SESSION_ID_NAME = "session_id";
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+const CANONICAL_LAUNCH = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+const INSTANCE_ID = /^[A-Za-z0-9_-]{1,128}$/;
+// Tools whose PermissionRequest dialog is a question, not an approval.
+export const SKIP_TOOLS = new Set(["AskUserQuestion"]);
+
+export function isRecord(value) {
+  return !!value && typeof value === "object" && !Array.isArray(value);
+}
+
+export function resolveInstanceId(env) {
+  const direct = env.AOE_INSTANCE_ID?.trim();
+  return direct && INSTANCE_ID.test(direct) ? direct : undefined;
+}
+
+/** Only a canonical launch id scopes the sidecar or the sandboxed report. */
+export function canonicalLaunchId(source) {
+  const trimmed = source?.trim();
+  return trimmed && CANONICAL_LAUNCH.test(trimmed) ? trimmed : undefined;
+}
+
+/** Mirrors the host's leaf rule for the session-id sidecar. */
+export function sessionIdLeaf(source) {
+  const launch = canonicalLaunchId(source);
+  return launch ? `${SESSION_ID_NAME}.${launch}` : SESSION_ID_NAME;
+}
+
+export function integrationDirectory(uid, instanceId) {
+  return path.join("/tmp", `aoe-hooks-${uid}`, instanceId);
+}
+
+/// A mounted integration directory means a sandboxed provider: the host bind
+/// mounts the instance hook directory there and sets AOE_INTEGRATION_DIR.
+export function integrationPaths(env, uid, instanceId) {
+  const configured = env[INTEGRATION_DIR_ENV]?.trim();
+  if (configured && path.isAbsolute(configured)) {
+    return { root: path.dirname(configured), dir: configured, sandboxed: true };
+  }
+  const dir = integrationDirectory(uid, instanceId);
+  return { root: path.dirname(dir), dir, sandboxed: false };
+}
+
+function safeDirectory(dir, uid, sandboxed, parent) {
+  try {
+    const stat = lstatSync(dir);
+    if (!stat.isDirectory() || stat.isSymbolicLink()) return false;
+    // A sandboxed provider sees the host-owned mount as another uid. Its parent
+    // is created by the container runtime, not by the host's private directory.
+    if (sandboxed && parent) return true;
+    return (stat.mode & 0o7777) === 0o700 && (sandboxed || stat.uid === uid);
+  } catch {
+    return false;
+  }
+}
+
+export function ensureIntegrationDirectory(paths, uid) {
+  if (!paths.sandboxed) {
+    for (const dir of [paths.root, paths.dir]) {
+      try {
+        mkdirSync(dir, { mode: 0o700 });
+      } catch (error) {
+        if (!isRecord(error) || error.code !== "EEXIST") return false;
+      }
+    }
+  }
+  return (
+    safeDirectory(paths.root, uid, paths.sandboxed, true) &&
+    safeDirectory(paths.dir, uid, paths.sandboxed, false)
+  );
+}
+
+/// Same guard as the host's session-id hook: Claude's background daemon hands a
+/// pane's AOE_* environment to every conversation it runs, so a hook carrying a
+/// foreign session_id must not publish into the pane's report.
+export function sessionBindingAllows(dir, leaf, sessionId) {
+  let bound = "";
+  try {
+    bound = readFileSync(path.join(dir, leaf), "utf8").trim();
+  } catch {
+    return true;
+  }
+  if (!/^[A-Za-z0-9._-]{1,256}$/.test(bound)) return true;
+  return bound === sessionId;
+}
+
+export function parseProviderVersion(text) {
+  const match = /(\d+\.\d+\.\d+(?:[-+][0-9A-Za-z.-]+)?)/.exec(text ?? "");
+  return match?.[1];
+}
+
+function firstLine(value) {
+  return typeof value === "string" ? value.split(/\r?\n/, 1)[0].trim() : "";
+}
+
+function compactDetail(toolInput) {
+  if (!isRecord(toolInput)) return "";
+  const fields = ["command", "file_path", "path", "notebook_path", "url", "query", "pattern", "description", "prompt"];
+  for (const field of fields) {
+    if (typeof toolInput[field] === "string" && toolInput[field].trim() !== "") {
+      return toolInput[field].trim();
+    }
+  }
+  const plan = firstLine(toolInput.plan);
+  if (plan !== "") return plan;
+  try {
+    return JSON.stringify(toolInput);
+  } catch {
+    return "";
+  }
+}
+
+function clip(text, max) {
+  return text.length <= max ? text : `${text.slice(0, max - 1)}…`;
+}
+
+export function approvalTitle(input) {
+  const tool = typeof input.tool_name === "string" ? input.tool_name : "tool";
+  const detail = clip(compactDetail(input.tool_input).replace(/\s+/g, " "), 160);
+  return clip(detail === "" ? `Allow ${tool}?` : `Allow ${tool}: ${detail}?`, 256);
+}
+
+export function permissionSuggestions(input) {
+  return Array.isArray(input.permission_suggestions) ? input.permission_suggestions.filter(isRecord) : [];
+}
+
+export function shouldPublishApproval(input) {
+  if (!isRecord(input) || input.hook_event_name !== "PermissionRequest") return false;
+  const tool = typeof input.tool_name === "string" ? input.tool_name : "";
+  if (tool === "" || SKIP_TOOLS.has(tool)) return false;
+  // In these modes Claude Code does not show an interactive permission dialog.
+  return input.permission_mode !== "dontAsk" && input.permission_mode !== "bypassPermissions";
+}
+
+export function buildApprovalPrompt(input, id) {
+  const suggestions = permissionSuggestions(input);
+  return {
+    kind: "approval",
+    id,
+    title: approvalTitle(input),
+    allow_always: suggestions.length > 0,
+  };
+}
+
+export function buildSnapshot({
+  instanceId,
+  providerVersion,
+  providerSessionId,
+  writerPid,
+  launchId,
+  revision = 1,
+  prompt = null,
+}) {
+  const snapshot = {
+    schema_version: SCHEMA_VERSION,
+    instance_id: instanceId,
+    provider_version: providerVersion,
+    provider_session_id: providerSessionId,
+    writer_pid: writerPid,
+  };
+  if (launchId) snapshot.launch_id = launchId;
+  snapshot.revision = revision;
+  snapshot.status = "waiting";
+  snapshot.reply_keys = prompt === null ? [] : [REPLY_KEY];
+  snapshot.prompt = prompt;
+  return snapshot;
+}
+
+export function validateReply(value, snapshot) {
+  if (
+    !isRecord(value) ||
+    value.schema_version !== SCHEMA_VERSION ||
+    value.instance_id !== snapshot.instance_id ||
+    value.provider_session_id !== snapshot.provider_session_id ||
+    value.writer_pid !== snapshot.writer_pid ||
+    value.revision !== snapshot.revision ||
+    value.prompt_id !== snapshot.prompt?.id ||
+    typeof value.response_id !== "string" ||
+    !UUID.test(value.response_id) ||
+    !isRecord(value.response)
+  ) {
+    return false;
+  }
+  const response = value.response;
+  if (snapshot.prompt?.kind !== "approval" || response.kind !== "approval") return false;
+  const choice = response.choice;
+  if (choice !== "allow" && choice !== "allow_always" && choice !== "deny") return false;
+  return choice !== "allow_always" || snapshot.prompt.allow_always === true;
+}
+
+export function readReply(dir, uid, snapshot, sandboxed) {
+  const file = path.join(dir, REPLY_NAME);
+  let descriptor;
+  try {
+    descriptor = openSync(file, constants.O_RDONLY | constants.O_NOFOLLOW);
+    const stat = fstatSync(descriptor);
+    if (!stat.isFile() || stat.size > MAX_REPORT_BYTES) return undefined;
+    if (!sandboxed && stat.uid !== uid) return undefined;
+    if ((stat.mode & 0o7777) !== 0o600) return undefined;
+    const value = JSON.parse(readFileSync(descriptor, "utf8"));
+    return validateReply(value, snapshot) ? value : undefined;
+  } catch {
+    return undefined;
+  } finally {
+    if (descriptor !== undefined) closeSync(descriptor);
+  }
+}
+
+export function writeReport(dir, snapshot, { sandboxed, uid }) {
+  const bytes = Buffer.from(JSON.stringify(snapshot), "utf8");
+  if (bytes.length > MAX_REPORT_BYTES) throw new Error("integration report exceeds size limit");
+  if (!ensureIntegrationDirectory({ root: path.dirname(dir), dir, sandboxed }, uid)) {
+    throw new Error("integration directory is not private");
+  }
+  const mode = sandboxed ? 0o644 : 0o600;
+  const target = path.join(dir, SNAPSHOT_NAME);
+  const temporary = path.join(dir, `.${SNAPSHOT_NAME}.${process.pid}.${randomBytes(8).toString("hex")}.tmp`);
+  let descriptor;
+  try {
+    descriptor = openSync(
+      temporary,
+      constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL | constants.O_NOFOLLOW,
+      mode,
+    );
+    fchmodSync(descriptor, mode);
+    writeSync(descriptor, bytes);
+    fsyncSync(descriptor);
+    closeSync(descriptor);
+    descriptor = undefined;
+    renameSync(temporary, target);
+  } catch (error) {
+    if (descriptor !== undefined) {
+      try {
+        closeSync(descriptor);
+      } catch {
+        // Nothing to close.
+      }
+    }
+    try {
+      unlinkSync(temporary);
+    } catch {
+      // Nothing to remove.
+    }
+    throw error;
+  }
+}
+
+export function prepareApprovalReport(input, { env, instanceId, providerVersion, writerPid, promptId }) {
+  if (!shouldPublishApproval(input)) return undefined;
+  const sessionId = typeof input.session_id === "string" ? input.session_id : "";
+  if (sessionId === "" || sessionId.length > 128) return undefined;
+  if (env.AOE_AGENT_BIN && env.AOE_AGENT_BIN !== "claude") return undefined;
+  const prompt = buildApprovalPrompt(input, promptId ?? `perm-${randomUUID()}`);
+  const snapshot = buildSnapshot({
+    instanceId,
+    providerVersion,
+    providerSessionId: sessionId,
+    writerPid,
+    launchId: canonicalLaunchId(env[SESSION_SOURCE_ENV]),
+    revision: 1,
+    prompt,
+  });
+  return { snapshot, prompt, sessionId };
+}
+
+function ownsReport(dir, snapshot) {
+  try {
+    const value = JSON.parse(readFileSync(path.join(dir, SNAPSHOT_NAME), "utf8"));
+    return (
+      isRecord(value) &&
+      value.instance_id === snapshot.instance_id &&
+      value.provider_session_id === snapshot.provider_session_id &&
+      value.writer_pid === snapshot.writer_pid &&
+      value.revision === snapshot.revision &&
+      value.prompt?.id === snapshot.prompt?.id
+    );
+  } catch {
+    return false;
+  }
+}
+
+export function removeOwnedReport(dir, snapshot) {
+  if (!ownsReport(dir, snapshot)) return false;
+  try {
+    unlinkSync(path.join(dir, SNAPSHOT_NAME));
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+export function removeReply(dir) {
+  try {
+    unlinkSync(path.join(dir, REPLY_NAME));
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+export function permissionDecision(prompt, reply, toolInput, suggestions) {
+  if (!isRecord(reply) || reply.kind !== "approval") return undefined;
+  const choice = reply.choice;
+  if (choice === "deny") {
+    return {
+      hookSpecificOutput: {
+        hookEventName: "PermissionRequest",
+        decision: { behavior: "deny", message: "Denied in Agent of Empires" },
+      },
+    };
+  }
+  if (choice !== "allow" && choice !== "allow_always") return undefined;
+  if (choice === "allow_always" && prompt.allow_always !== true) return undefined;
+  const decision = { behavior: "allow", updatedInput: isRecord(toolInput) ? toolInput : {} };
+  if (choice === "allow_always") {
+    const updates = (Array.isArray(suggestions) ? suggestions : []).filter(isRecord);
+    if (updates.length > 0) decision.updatedPermissions = updates;
+  }
+  return { hookSpecificOutput: { hookEventName: "PermissionRequest", decision } };
+}
+
+export function replyChoice(reply, snapshot) {
+  if (!validateReply(reply, snapshot)) return undefined;
+  return { kind: "approval", choice: reply.response.choice };
+}

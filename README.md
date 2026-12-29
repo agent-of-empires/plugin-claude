@@ -125,8 +125,8 @@ replaces core's bundled Claude profile as a whole, so every presentation field o
 
 ## Terminal tool claim
 
-The manifest claims the bundled `claude` terminal tool and declares its launch, reply
-fallback, hooks and trust data.
+The manifest claims the bundled `claude` terminal tool and declares its launch,
+hooks, trust data and companion extension.
 
 - Interim cost of claiming the terminal tool: new claude sessions get no
   `--resume`/`--session-id` and no conversation id capture (the plugin cannot declare
@@ -139,12 +139,34 @@ fallback, hooks and trust data.
   `~/.claude/settings.json` now fails the hook install instead of being read as empty (the
   bundled fallback is non-strict). Do not feature or release the plugin before #3 and #4 land.
 
+## Pane approvals
+
+`replies = true` and `[agent_integrations.extension]` ship the Claude Code companion
+extension in `claude-extension/` under `~/.claude/skills/agent-of-empires-claude/`, where
+Claude Code loads it as a plugin without a marketplace. Its `PermissionRequest` hook
+(`scripts/permission-request.mjs`) writes the pending approval to
+`integration-agent-of-empires.claude.json` in the session's hook directory with
+`reply_keys = ["F12"]` and refreshes it every 5 seconds. The host shows the prompt and
+writes `integration-agent-of-empires.claude.reply.json` when the user answers; the hook
+reads that reply, answers the permission in-process (allow, allow always with the
+permission suggestions, or deny) and removes the report and reply files. It does not
+publish for `AskUserQuestion`, for `dontAsk`/`bypassPermissions`, outside an AoE instance,
+or for a conversation the session-id sidecar names differently.
+
+The built-in `reply_fallback` keys (`1`, `2`, `3`) are gone because the manifest refuses
+them with native replies enabled. Without the extension installed, no prompt is
+published; Claude keeps its own dialog and the pane hooks keep status detection.
+
 ## Layout
 
 ```
-aoe-plugin.toml        the manifest (runtime worker, claude tool launch/hooks/trust, ACP takeover)
+aoe-plugin.toml        the manifest (runtime worker, claude tool launch/hooks/trust, ACP takeover, companion extension)
 package.json           build + dev tooling (tsc, eslint, vitest)
 tsconfig.json
+claude-extension/      the Claude Code plugin installed by the companion extension
+  .claude-plugin/plugin.json
+  hooks/hooks.json     PermissionRequest hook declaration
+  scripts/             report/reply helpers and the PermissionRequest hook
 src/
   index.ts             the JSON-RPC worker loop
   rpc.ts               response builders
@@ -156,7 +178,8 @@ src/
 scripts/
   write-aoe-wrapper.mjs generates the plugin-relative launchers
   bench-proxy.mjs      added latency and peak RSS of claude-proxy (CI parity job)
-test/                  worker-contract and framing tests
+test/                  worker-contract, framing and extension tests
+test/extension/        PermissionRequest hook and report/reply helper tests
 test/interpreters/     interpreter, tailer and tracker tests
 test/e2e/              install smoke, proxy-hello lint-stream check, parity launch cases and the subagent child
                        case against the pinned aoe release (npm run test:e2e, npm run test:parity; both need

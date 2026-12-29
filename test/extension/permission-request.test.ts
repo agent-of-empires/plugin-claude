@@ -1,0 +1,456 @@
+import { spawn } from "node:child_process";
+import { randomUUID } from "node:crypto";
+import {
+  chmodSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+import { afterEach, describe, expect, it } from "vitest";
+import {
+  FALLBACK_PROVIDER_VERSION,
+  HEARTBEAT_MS,
+  PLUGIN_ID,
+  REPLY_KEY,
+  REPLY_NAME,
+  SNAPSHOT_NAME,
+  buildApprovalPrompt,
+  buildSnapshot,
+  canonicalLaunchId,
+  integrationPaths,
+  parseProviderVersion,
+  permissionDecision,
+  permissionSuggestions,
+  prepareApprovalReport,
+  readReply,
+  resolveInstanceId,
+  sessionBindingAllows,
+  sessionIdLeaf,
+  shouldPublishApproval,
+  validateReply,
+  writeReport,
+} from "../../claude-extension/scripts/report.mjs";
+
+const SCRIPT = fileURLToPath(
+  new URL("../../claude-extension/scripts/permission-request.mjs", import.meta.url),
+);
+const LAUNCH_ID = "11111111-2222-3333-4444-555555555555";
+const SESSION_ID = "abc123";
+
+const scratch: string[] = [];
+
+function tempDir(): string {
+  const dir = mkdtempSync(path.join(tmpdir(), "aoe-claude-ext-"));
+  scratch.push(dir);
+  return dir;
+}
+
+function fakeClaude(binDir: string, output = "2.1.337 (Claude Code)"): void {
+  mkdirSync(binDir, { recursive: true });
+  const file = path.join(binDir, "claude");
+  writeFileSync(file, `#!/bin/sh\necho "${output}"\n`);
+  chmodSync(file, 0o755);
+}
+
+type HookInput = Record<string, unknown>;
+
+function runHook(input: HookInput, env: Record<string, string>) {
+  const inherited: NodeJS.ProcessEnv = { ...process.env };
+  for (const name of ["AOE_INSTANCE_ID", "AOE_INTEGRATION_DIR", "AOE_SESSION_SOURCE", "AOE_AGENT_BIN"]) {
+    delete inherited[name];
+  }
+  const child = spawn(process.execPath, [SCRIPT], {
+    env: { ...inherited, ...env },
+    stdio: ["pipe", "pipe", "pipe"],
+  });
+  let stdout = "";
+  let stderr = "";
+  child.stdout.on("data", (chunk) => (stdout += chunk.toString("utf8")));
+  child.stderr.on("data", (chunk) => (stderr += chunk.toString("utf8")));
+  child.stdin.end(JSON.stringify(input));
+  const done = new Promise<{ code: number | null; stdout: string; stderr: string }>((resolve) => {
+    child.on("close", (code) => resolve({ code, stdout, stderr }));
+  });
+  return { child, done };
+}
+
+async function waitFor(check: () => boolean, timeoutMs = 8_000): Promise<void> {
+  const start = Date.now();
+  while (!check()) {
+    if (Date.now() - start > timeoutMs) throw new Error("timed out waiting for hook");
+    await new Promise((resolve) => setTimeout(resolve, 25));
+  }
+}
+
+function reportPath(dir: string): string {
+  return path.join(dir, SNAPSHOT_NAME);
+}
+
+function replyPath(dir: string): string {
+  return path.join(dir, REPLY_NAME);
+}
+
+afterEach(() => {
+  for (const dir of scratch.splice(0)) rmSync(dir, { recursive: true, force: true });
+});
+
+describe("report helpers", () => {
+  it("names the report after the plugin id and fixes the schema", () => {
+    expect(PLUGIN_ID).toBe("agent-of-empires.claude");
+    expect(SNAPSHOT_NAME).toBe("integration-agent-of-empires.claude.json");
+    expect(REPLY_NAME).toBe("integration-agent-of-empires.claude.reply.json");
+    expect(HEARTBEAT_MS).toBeLessThan(15_000);
+    expect(REPLY_KEY).toBe("F12");
+  });
+
+  it("derives the host and mounted integration directories", () => {
+    expect(integrationPaths({}, 1000, "inst-1")).toEqual({
+      root: "/tmp/aoe-hooks-1000",
+      dir: "/tmp/aoe-hooks-1000/inst-1",
+      sandboxed: false,
+    });
+    expect(integrationPaths({ AOE_INTEGRATION_DIR: "/tmp/aoe-hooks/inst-1" }, 0, "inst-1")).toEqual({
+      root: "/tmp/aoe-hooks",
+      dir: "/tmp/aoe-hooks/inst-1",
+      sandboxed: true,
+    });
+    expect(integrationPaths({ AOE_INTEGRATION_DIR: "relative" }, 7, "inst-2").dir).toBe(
+      "/tmp/aoe-hooks-7/inst-2",
+    );
+  });
+
+  it("validates the instance id, launch id and sidecar leaf", () => {
+    expect(resolveInstanceId({ AOE_INSTANCE_ID: "inst_1" })).toBe("inst_1");
+    expect(resolveInstanceId({ AOE_INSTANCE_ID: "bad id" })).toBeUndefined();
+    expect(resolveInstanceId({})).toBeUndefined();
+    expect(canonicalLaunchId(LAUNCH_ID)).toBe(LAUNCH_ID);
+    expect(canonicalLaunchId("not-a-launch")).toBeUndefined();
+    expect(sessionIdLeaf(LAUNCH_ID)).toBe(`session_id.${LAUNCH_ID}`);
+    expect(sessionIdLeaf(undefined)).toBe("session_id");
+  });
+
+  it("reads the provider version from claude --version output", () => {
+    expect(parseProviderVersion("2.1.337 (Claude Code)")).toBe("2.1.337");
+    expect(parseProviderVersion("v2.1.358")).toBe("2.1.358");
+    expect(parseProviderVersion("no version")).toBeUndefined();
+  });
+
+  it("builds the approval prompt and decides whether it can be published", () => {
+    const input = {
+      hook_event_name: "PermissionRequest",
+      tool_name: "Bash",
+      tool_input: { command: "rm -rf node_modules" },
+      permission_suggestions: [{ type: "addRules", behavior: "allow", destination: "session", rules: [] }],
+    };
+    expect(shouldPublishApproval(input)).toBe(true);
+    expect(shouldPublishApproval({ ...input, permission_mode: "dontAsk" })).toBe(false);
+    expect(shouldPublishApproval({ ...input, tool_name: "AskUserQuestion" })).toBe(false);
+    expect(shouldPublishApproval({ ...input, hook_event_name: "Notification" })).toBe(false);
+    const prompt = buildApprovalPrompt(input, "perm-1");
+    expect(prompt).toEqual({
+      kind: "approval",
+      id: "perm-1",
+      title: "Allow Bash: rm -rf node_modules?",
+      allow_always: true,
+    });
+    expect(buildApprovalPrompt({ ...input, permission_suggestions: [] }, "perm-2").allow_always).toBe(false);
+    expect(permissionSuggestions({ permission_suggestions: "no" })).toEqual([]);
+  });
+
+  it("builds the waiting snapshot with non-empty reply keys", () => {
+    const snapshot = buildSnapshot({
+      instanceId: "inst-1",
+      providerVersion: "2.1.337",
+      providerSessionId: SESSION_ID,
+      writerPid: 42,
+      launchId: LAUNCH_ID,
+      prompt: { kind: "approval", id: "perm-1", title: "Allow Bash", allow_always: false },
+    });
+    expect(snapshot).toEqual({
+      schema_version: 1,
+      instance_id: "inst-1",
+      provider_version: "2.1.337",
+      provider_session_id: SESSION_ID,
+      writer_pid: 42,
+      launch_id: LAUNCH_ID,
+      revision: 1,
+      status: "waiting",
+      reply_keys: [REPLY_KEY],
+      prompt: { kind: "approval", id: "perm-1", title: "Allow Bash", allow_always: false },
+    });
+  });
+
+  it("accepts only a reply that names this exact prompt and offered choice", () => {
+    const snapshot = buildSnapshot({
+      instanceId: "inst-1",
+      providerVersion: "2.1.337",
+      providerSessionId: SESSION_ID,
+      writerPid: 42,
+      prompt: { kind: "approval", id: "perm-1", title: "Allow Bash", allow_always: false },
+    });
+    const base = {
+      schema_version: 1,
+      instance_id: "inst-1",
+      provider_session_id: SESSION_ID,
+      writer_pid: 42,
+      revision: 1,
+      prompt_id: "perm-1",
+      response_id: randomUUID(),
+      response: { kind: "approval", choice: "allow" },
+    };
+    expect(validateReply(base, snapshot)).toBe(true);
+    expect(validateReply({ ...base, response: { kind: "approval", choice: "deny" } }, snapshot)).toBe(true);
+    expect(validateReply({ ...base, response: { kind: "approval", choice: "allow_always" } }, snapshot)).toBe(false);
+    expect(validateReply({ ...base, writer_pid: 43 }, snapshot)).toBe(false);
+    expect(validateReply({ ...base, revision: 2 }, snapshot)).toBe(false);
+    expect(validateReply({ ...base, prompt_id: "other" }, snapshot)).toBe(false);
+    expect(validateReply({ ...base, response_id: "not-a-uuid" }, snapshot)).toBe(false);
+    expect(validateReply({ ...base, response: { kind: "question", answers: [] } }, snapshot)).toBe(false);
+    const always = { ...snapshot, prompt: { ...snapshot.prompt, allow_always: true } };
+    expect(validateReply({ ...base, response: { kind: "approval", choice: "allow_always" } }, always)).toBe(true);
+  });
+
+  it("turns an approval choice into a PermissionRequest decision", () => {
+    const prompt = { kind: "approval", id: "perm-1", title: "Allow Bash", allow_always: true };
+    const toolInput = { command: "ls" };
+    const suggestions = [{ type: "addRules", behavior: "allow", destination: "session", rules: [] }];
+    expect(permissionDecision(prompt, { kind: "approval", choice: "allow" }, toolInput, suggestions)).toEqual({
+      hookSpecificOutput: {
+        hookEventName: "PermissionRequest",
+        decision: { behavior: "allow", updatedInput: toolInput },
+      },
+    });
+    expect(permissionDecision(prompt, { kind: "approval", choice: "allow_always" }, toolInput, suggestions)).toEqual({
+      hookSpecificOutput: {
+        hookEventName: "PermissionRequest",
+        decision: { behavior: "allow", updatedInput: toolInput, updatedPermissions: suggestions },
+      },
+    });
+    expect(permissionDecision({ ...prompt, allow_always: false }, { kind: "approval", choice: "allow_always" }, toolInput, suggestions)).toBeUndefined();
+    expect(permissionDecision(prompt, { kind: "approval", choice: "deny" }, toolInput, suggestions)).toEqual({
+      hookSpecificOutput: {
+        hookEventName: "PermissionRequest",
+        decision: { behavior: "deny", message: "Denied in Agent of Empires" },
+      },
+    });
+  });
+
+  it("skips reports from a foreign agent or when the session-id sidecar names another conversation", () => {
+    const input = {
+      hook_event_name: "PermissionRequest",
+      tool_name: "Bash",
+      tool_input: { command: "ls" },
+      session_id: SESSION_ID,
+    };
+    expect(
+      prepareApprovalReport(input, {
+        env: { AOE_AGENT_BIN: "codex" },
+        instanceId: "inst-1",
+        providerVersion: FALLBACK_PROVIDER_VERSION,
+        writerPid: 1,
+        promptId: "perm-1",
+      }),
+    ).toBeUndefined();
+    expect(
+      prepareApprovalReport(input, {
+        env: {},
+        instanceId: "inst-1",
+        providerVersion: FALLBACK_PROVIDER_VERSION,
+        writerPid: 1,
+        promptId: "perm-1",
+      })?.snapshot.provider_session_id,
+    ).toBe(SESSION_ID);
+
+    const dir = tempDir();
+    expect(sessionBindingAllows(dir, "session_id", SESSION_ID)).toBe(true);
+    writeFileSync(path.join(dir, "session_id"), "other\n");
+    expect(sessionBindingAllows(dir, "session_id", SESSION_ID)).toBe(false);
+    writeFileSync(path.join(dir, "session_id"), "bad value");
+    expect(sessionBindingAllows(dir, "session_id", SESSION_ID)).toBe(true);
+  });
+
+  it("writes a private report atomically and reads a validated private reply", () => {
+    const root = tempDir();
+    const dir = path.join(root, "inst-1");
+    mkdirSync(dir, { mode: 0o700 });
+    chmodSync(dir, 0o700);
+    const snapshot = buildSnapshot({
+      instanceId: "inst-1",
+      providerVersion: "2.1.337",
+      providerSessionId: SESSION_ID,
+      writerPid: 42,
+      prompt: { kind: "approval", id: "perm-1", title: "Allow Bash", allow_always: false },
+    });
+    writeReport(dir, snapshot, { sandboxed: true, uid: process.getuid?.() ?? 0 });
+    expect(JSON.parse(readFileSync(reportPath(dir), "utf8"))).toEqual(snapshot);
+    const reply = {
+      schema_version: 1,
+      instance_id: "inst-1",
+      provider_session_id: SESSION_ID,
+      writer_pid: 42,
+      revision: 1,
+      prompt_id: "perm-1",
+      response_id: randomUUID(),
+      response: { kind: "approval", choice: "allow" },
+    };
+    writeFileSync(replyPath(dir), JSON.stringify(reply), { mode: 0o600 });
+    chmodSync(replyPath(dir), 0o600);
+    expect(readReply(dir, process.getuid?.() ?? 0, snapshot, true)?.response).toEqual({
+      kind: "approval",
+      choice: "allow",
+    });
+    chmodSync(replyPath(dir), 0o644);
+    expect(readReply(dir, process.getuid?.() ?? 0, snapshot, true)).toBeUndefined();
+  });
+});
+
+describe("PermissionRequest hook process", () => {
+  const baseInput = {
+    session_id: SESSION_ID,
+    transcript_path: "/tmp/transcript.jsonl",
+    cwd: "/tmp/project",
+    permission_mode: "default",
+    hook_event_name: "PermissionRequest",
+    tool_name: "Bash",
+    tool_input: { command: "rm -rf node_modules", description: "Remove node_modules" },
+    permission_suggestions: [
+      { type: "addRules", behavior: "allow", destination: "localSettings", rules: [{ toolName: "Bash", ruleContent: "rm -rf node_modules" }] },
+    ],
+  };
+
+  function setupEnv(): { dir: string; bin: string; env: Record<string, string> } {
+    const root = tempDir();
+    const dir = path.join(root, "inst-1");
+    mkdirSync(dir, { mode: 0o700 });
+    chmodSync(dir, 0o700);
+    const bin = path.join(root, "bin");
+    fakeClaude(bin);
+    return {
+      dir,
+      bin,
+      env: {
+        AOE_INSTANCE_ID: "inst-1",
+        AOE_INTEGRATION_DIR: dir,
+        AOE_SESSION_SOURCE: LAUNCH_ID,
+        PATH: `${bin}${path.delimiter}${process.env.PATH ?? ""}`,
+      },
+    };
+  }
+
+  type ReportShape = {
+    instance_id: string;
+    provider_session_id: string;
+    writer_pid: number;
+    revision: number;
+    prompt: { id: string };
+  };
+
+  function validReply(report: ReportShape, choice: "allow" | "allow_always" | "deny"): Record<string, unknown> {
+    return {
+      schema_version: 1,
+      instance_id: report.instance_id,
+      provider_session_id: report.provider_session_id,
+      writer_pid: report.writer_pid,
+      revision: report.revision,
+      prompt_id: report.prompt.id,
+      response_id: randomUUID(),
+      response: { kind: "approval", choice },
+    };
+  }
+
+  it("publishes the waiting approval report and answers allow in-process", async () => {
+    const { dir, env } = setupEnv();
+    const hook = runHook(baseInput, env);
+    await waitFor(() => existsSync(reportPath(dir)));
+    const report = JSON.parse(readFileSync(reportPath(dir), "utf8")) as ReportShape & {
+      prompt: { id: string; kind: string; title: string; allow_always: boolean };
+    };
+    expect(report).toMatchObject({
+      schema_version: 1,
+      instance_id: "inst-1",
+      provider_version: "2.1.337",
+      provider_session_id: SESSION_ID,
+      writer_pid: hook.child.pid,
+      launch_id: LAUNCH_ID,
+      revision: 1,
+      status: "waiting",
+      reply_keys: [REPLY_KEY],
+      prompt: {
+        kind: "approval",
+        title: "Allow Bash: rm -rf node_modules?",
+        allow_always: true,
+      },
+    });
+    expect(report.prompt.id).toMatch(/^perm-/);
+    const reply = validReply(report, "allow");
+    writeFileSync(replyPath(dir), JSON.stringify(reply), { mode: 0o600 });
+    chmodSync(replyPath(dir), 0o600);
+    const result = await hook.done;
+    expect(result.code, result.stderr).toBe(0);
+    expect(JSON.parse(result.stdout)).toEqual({
+      hookSpecificOutput: {
+        hookEventName: "PermissionRequest",
+        decision: { behavior: "allow", updatedInput: baseInput.tool_input },
+      },
+    });
+    expect(existsSync(reportPath(dir))).toBe(false);
+    expect(existsSync(replyPath(dir))).toBe(false);
+  });
+
+  it("answers allow_always with the permission suggestions and deny with a reason", async () => {
+    for (const choice of ["allow_always", "deny"] as const) {
+      const { dir, env } = setupEnv();
+      const hook = runHook(baseInput, env);
+      await waitFor(() => existsSync(reportPath(dir)));
+      const report = JSON.parse(readFileSync(reportPath(dir), "utf8")) as ReportShape;
+      writeFileSync(replyPath(dir), JSON.stringify(validReply(report, choice)), { mode: 0o600 });
+      chmodSync(replyPath(dir), 0o600);
+      const result = await hook.done;
+      expect(result.code, result.stderr).toBe(0);
+      const output = JSON.parse(result.stdout);
+      if (choice === "allow_always") {
+        expect(output.hookSpecificOutput.decision).toEqual({
+          behavior: "allow",
+          updatedInput: baseInput.tool_input,
+          updatedPermissions: baseInput.permission_suggestions,
+        });
+      } else {
+        expect(output.hookSpecificOutput.decision).toEqual({
+          behavior: "deny",
+          message: "Denied in Agent of Empires",
+        });
+      }
+      expect(existsSync(reportPath(dir))).toBe(false);
+    }
+  });
+
+  it("does nothing outside an AoE instance, for a foreign session, or skipped tools", async () => {
+    const { dir, env } = setupEnv();
+    writeFileSync(path.join(dir, `session_id.${LAUNCH_ID}`), "another-session");
+    const foreign = await runHook(baseInput, env).done;
+    expect(foreign.code).toBe(0);
+    expect(foreign.stdout).toBe("");
+    expect(existsSync(reportPath(dir))).toBe(false);
+    rmSync(path.join(dir, `session_id.${LAUNCH_ID}`));
+
+    const skipCases: Array<[Record<string, unknown>, Record<string, string>]> = [
+      [baseInput, { PATH: env.PATH }],
+      [{ ...baseInput, tool_name: "AskUserQuestion" }, env],
+      [{ ...baseInput, permission_mode: "dontAsk" }, env],
+      [{ ...baseInput, permission_mode: "bypassPermissions" }, env],
+      [{ ...baseInput, hook_event_name: "Notification" }, env],
+    ];
+    for (const [input, caseEnv] of skipCases) {
+      const result = await runHook(input, caseEnv).done;
+      expect(result.code).toBe(0);
+      expect(result.stdout).toBe("");
+      expect(existsSync(reportPath(dir))).toBe(false);
+    }
+  });
+});
