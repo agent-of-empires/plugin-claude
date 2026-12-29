@@ -325,7 +325,6 @@ mod tests {
             "launch.resume_command",
             "launch.managed_argv",
             "sandbox_mounts",
-            "store",
         ];
         let entry = |text: &str| -> toml::Table {
             let manifest: PluginManifest = toml::from_str(text).expect("manifest must parse");

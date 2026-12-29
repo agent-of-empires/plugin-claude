@@ -91,6 +91,15 @@ flag = "--dangerously-skip-permissions"
 [agent_integrations.launch.container_env]
 CLAUDE_CONFIG_DIR = "/root/.claude"
 
+# Where Claude keeps its conversations. While core ships its bundled `claude` fallback, core
+# routes by the fallback's store, and it refuses this whole entry if the two differ.
+# `transcript` is left out: it needs API 75, and an omitted value takes the fallback's.
+[agent_integrations.store]
+config_dir_env = "CLAUDE_CONFIG_DIR"
+default_dir = ".claude"
+export_default = false
+pin_per_conversation = true
+
 [agent_integrations.reply_fallback]
 allow = [{ kind = "literal", value = "1" }]
 allow_always = [{ kind = "literal", value = "2" }]
