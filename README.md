@@ -260,7 +260,7 @@ and the [plugin API reference](https://agent-of-empires.com/docs/api/plugin-api/
 ## Release
 
 release-please opens a `chore(release): X.Y.Z` PR on every push to `main`;
-merging it tags and publishes a release with a source archive and its `sha256`.
+merging it creates a draft. The release workflow checks and packages that commit before publication.
 See [RELEASING.md](RELEASING.md).
 
 ## License
