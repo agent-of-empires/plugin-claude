@@ -13,8 +13,7 @@
 // `content`, with an empty `aoe`. A `<id>-heartbeat-<N>` update is annotated `ephemeral`
 // (core filters these ids itself too).
 // Staying in core: compaction text (the adapter sends a typed update). The AskUserQuestion and
-// ExitPlanMode requests are in claude-requests.ts; core 1.31.0 still reads the approval plan
-// from `rawInput.plan`.
+// ExitPlanMode requests are in claude-requests.ts.
 
 import { isObject } from "../proxy-sdk/envelope.js";
 import type { Annotation, AoePrimitives, Emission, Frame, Interpreter } from "../proxy-sdk/index.js";

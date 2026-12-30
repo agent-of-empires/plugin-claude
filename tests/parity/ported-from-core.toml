@@ -15,17 +15,14 @@
 #     where the original typed the title into the TUI New Session dialog.
 #   - fork_from_mismatched_tool_is_refused_at_launch is case T12 (test/e2e/parity-fork.test.ts).
 #
-# Common gap (core v1.31.0): basic `launch.resume` and `launch.capture` predate plugin API 52,
+# Common gap (core v1.32.0): basic `launch.resume` and `launch.capture` predate plugin API 52,
 # core #7485 added `launch.capture.preassign` (needs a `flag_pair` `resume` and the
 # `extension_sidecar` backend) at API 62, and core #7660 added `launch.resume_command` and
 # `launch.managed_argv` at API 72. This plugin declares `resume_command` only, no resume argv or
 # capture. The plugin capture
-# backends are only `omp` or `extension_sidecar`, and declaring capture makes core skip native store
-# routing (CLAUDE_CONFIG_DIR; src/session/instance/execution.rs:2330-2340 at v1.31.0), which
-# conflicts with the store test below. Fork declarations (core #5314) are still open.
-# The unwritten-pin downgrade (core #7480) is open; core #7641 adds `session.capture.exists`
-# (API 75) on main, after v1.31.0. `extension_sidecar` capture, also with a
-# preassigned id, works at v1.31.0 (core #7481 awaits closure).
+# backends are only `omp` or `extension_sidecar`. Core 1.32.0 keeps native store routing with
+# sidecar capture (core #8021), and has fork declarations (core #5314) and
+# `session.capture.exists` (core #7641). The unwritten-pin downgrade (core #7480) is open.
 
 [[test]]
 name = "claude_shared_project_correlation_variant1_sidecar_authoritative"
@@ -74,7 +71,7 @@ outcome unconfirmed" (core main text; v1.30.0 printed "Restart finalization is p
 reservation is left on the row, the stored id and transcript
 are unchanged, and the agent was launched with `--resume`.
 """
-blocked_by = "plugin-claude #3 (resume declarations); core #7480 (recovery policy). `launch.resume` predates API 52, but declaring capture also changes store routing (see the header)."
+blocked_by = "plugin-claude #3 (resume declarations); core #7480 (recovery policy). `launch.resume` predates API 52."
 missing = "Plugin-declared resume argv (`--resume <id>`), a fake agent that logs its args, a tmux shim that fails the window_linked probe, and direct edits of the stored session row (core fixtures: patch_session, seed_claude_transcript)."
 
 [[test]]
@@ -100,5 +97,5 @@ After the worker is stopped (session dormant, runner dead) and spawned again, th
 process still gets `CLAUDE_CONFIG_DIR` set to the selected store, and the worker loads the
 session a second time.
 """
-blocked_by = "plugin-claude #12 (native store declaration), #4 (credentials and provider routing). The native store only routes while capture is undeclared (core src/session/instance/execution.rs:2330-2340 at v1.31.0), so it cannot be declared together with capture or resume."
+blocked_by = "plugin-claude #12 (native store declaration), #4 (credentials and provider routing)."
 missing = "A plugin native store declaration that core hands to the adapter env, serve HTTP, a vendored fake ACP agent (core web/tests/helpers/fakeAcpAgent.mjs) that records its env, and a daemon with worker registry access (core fixtures: asserted_claude_store_harness, capture_files, wait_for_session_loads)."

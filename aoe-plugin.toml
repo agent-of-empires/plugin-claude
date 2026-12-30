@@ -9,12 +9,12 @@ id = "agent-of-empires.claude"
 name = "Claude Code"
 version = "0.3.0"
 # Manifest schema / host API version. The host rejects a manifest whose
-# api_version it does not support. 74 is the first with the profile's
-# use_agent_wording, sign_in and startup_error_hints (core #7705).
-api_version = 74
+# api_version it does not support. 75 is the first with the profile's
+# startup_banner (core #8503).
+api_version = 75
 # Host-app compatibility range (a different axis from api_version). The host
 # refuses install/update outside this range. Requires api_version >= 4.
-aoe_version = ">=1.31.0, <2.0.0"
+aoe_version = ">=1.32.0, <2.0.0"
 description = "Claude Code integration plugin for Agent of Empires"
 
 # Capability grants are prompted at install and pinned to the manifest hash.
@@ -58,11 +58,12 @@ platforms = ["linux", "macos"]
 # claude-agent-acp, so none are declared here. The proxy command is plugin-relative,
 # written by scripts/write-aoe-wrapper.mjs.
 # Interim cost: while this plugin claims the terminal tool, new claude sessions get no
-# --resume/--session-id and no conversation id capture. Core 1.31.0 accepts those declarations,
-# but with capture it stops routing the Claude config directory, and a session that was never
-# prompted fails its first restart. Both wait for the next core release (core #7641 and #8021;
-# tracked in #3). Sandboxed launches keep the fallback's mounts, but core 1.31.0 mounts neither
-# the declared hooks nor the declared trust record over them (core #8471). Existing sandboxed
+# --resume/--session-id and no conversation id capture. Core 1.32.0 has what those
+# declarations need (core #7641 and #8021), except that restarting a running session that was
+# never prompted still fails once (core #7612). They are not declared yet (tracked in #3).
+# Until then core also refuses `aoe session set-session-id` with an id (core #8381).
+# Sandboxed launches keep the fallback's mounts, but core mounts neither the declared hooks nor
+# the declared trust record over them (core #6160). Existing sandboxed
 # sessions with a bundled resume binding also cannot resume (needs core and #4). Hook
 # installation also becomes strict under a plugin declaration: a malformed
 # ~/.claude/settings.json now fails the hook install instead of being read as empty (the bundled
@@ -281,12 +282,27 @@ memory_path_regex = '/\.claude/projects/[^/]+/memory/.*\.md$'
 mobile_monitor_only = true
 use_agent_wording = false
 
+# The startup banner auto-naming drops from a terminal capture before it asks for a title
+# (API 75), copied from core's Claude profile. Core uses its own copy when this is left out.
+[agent_integrations.profile.startup_banner]
+gate = "claude code"
+lines = [
+  # Blank, or only box-drawing (U+2500..=U+257F) and block-element (U+2580..=U+259F) glyphs.
+  '^[\s\x{2500}-\x{259F}]*$',
+  '^\s*[\x{2500}-\x{259F}|]',
+  "claude code v|welcome to claude code|welcome back|tips for getting started|what's new|/release-notes|run /mcp|need authentication|/help for help",
+  # Notice and tip callouts: U+26A0, U+203B, "tip:".
+  '^\s*(?:[\x{26A0}\x{203B}]|tip:)',
+  # Numbered tip: "1." or "2)".
+  '^\s*[0-9][.)]',
+]
+
 [agent_integrations.profile.special_titles]
 skill_names = ["skill", "claude-skill"]
 workflow_names = ["Workflow"]
 
 # Card headers by exact tool title (API 74). A non-empty table replaces core's Claude table as a
-# whole, so core 1.31.0's entries are copied here next to `advisor`. Keep them in sync.
+# whole, so this is a copy of core 1.32.0's. Keep them in sync.
 [agent_integrations.profile.tool_presentations.advisor]
 icon = "sparkles"
 label = "Advisor"

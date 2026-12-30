@@ -46,12 +46,13 @@ describe("a fork into a different tool", () => {
   beforeAll(() => {
     box = makeSandbox(aoe);
     marker = installMarkerStub(box.home, "gemini");
-    ok(["plugin", "install", "--dev", "--yes", stageSource(box.home)]);
-    ok(["hooks", "approve"]);
     fs.mkdirSync(path.join(box.home, ".claude"), { recursive: true });
     project = fs.realpathSync(fs.mkdtempSync(path.join(box.home, "proj-")));
     ok(["add", project, "--tool", "claude", "-t", "Parent"]);
+    // Linked before the install: core refuses it while the plugin declares no resume argv.
     ok(["session", "set-session-id", "Parent", PARENT_SESSION_ID]);
+    ok(["plugin", "install", "--dev", "--yes", stageSource(box.home)]);
+    ok(["hooks", "approve"]);
     ok(["add", project, "--tool", "gemini", "-t", "MismatchChild", "--fork-from", "Parent"]);
     before = child();
   });

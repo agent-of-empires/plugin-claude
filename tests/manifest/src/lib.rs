@@ -55,6 +55,10 @@ mod tests {
         if let Err(error) = manifest.host_compat(&version) {
             panic!("aoe_version must admit pinned core {version}: {error}");
         }
+        assert!(
+            manifest.host_compat("1.31.0").is_err(),
+            "1.31.0 has no plugin API 75"
+        );
     }
 
     /// The plugin takes over the bundled `claude` tool through an `acp` table.
@@ -293,6 +297,7 @@ mod tests {
                 "exists but failed to launch"
             ]
         );
+        assert!(profile.startup_banner.is_some());
         // A declared profile replaces core's Claude profile, so its presentation fields must be kept.
         assert_eq!(profile.parent_meta_namespaces, ["claudeCode"]);
         assert!(profile.supports_exit_plan_mode && profile.supports_subagents && profile.todos);
@@ -503,15 +508,15 @@ provider_versions = [">=1.0.0"]
         }
     }
 
-    /// The shipped manifest must validate cleanly against the pinned host (API 74).
+    /// The shipped manifest must validate cleanly against the pinned host.
     #[test]
     fn manifest_validates_against_pinned_host() {
         let manifest: PluginManifest = toml::from_str(MANIFEST)
             .expect("plugin manifest must parse against the pinned AoE schema");
         if let Err(error) = manifest.validate() {
-            panic!("the manifest must validate against the pinned API 74 host: {error:?}");
+            panic!("the manifest must validate against the pinned host: {error:?}");
         }
-        assert_eq!(manifest.api_version, 74);
+        assert_eq!(manifest.api_version, 75);
         assert_eq!(manifest.id.to_string(), "agent-of-empires.claude");
         assert!(manifest.commands.is_empty());
         assert!(manifest.settings.is_empty());
