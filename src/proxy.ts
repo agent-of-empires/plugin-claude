@@ -50,4 +50,7 @@ if (!command) {
   } finally {
     dispose();
   }
+  // A write the worker never reads stays pending after run() settles, and would
+  // keep the process alive.
+  process.exit();
 }
