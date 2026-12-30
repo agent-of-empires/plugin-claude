@@ -142,6 +142,16 @@ describe("a limit that comes only as text", () => {
     expect(setup().sent(report("rejected", "seven_day", 0), done, text("You've hit your weekly limit"), tool)).toHaveLength(3);
   });
 
+  it("takes the sent window back before it sends another window's", () => {
+    const weekly = { status: "rejected", resets_at: null, window: "seven_day", overage: null };
+    for (const [notice, sent] of [
+      ["You've hit your weekly limit", weekly],
+      ["You've hit your weekly limit · resets 3pm (UTC)", { ...weekly, resets_at: "2026-11-16T15:00:00.000Z" }],
+    ] as const) {
+      expect(setup().sent(text(NOTICE), done, text(notice), tool)).toEqual([REJECTED, TAKEN_BACK, sent, { ...TAKEN_BACK, window: "seven_day" }]);
+    }
+  });
+
   it("takes the window back when the turn goes on", () => {
     for (const next of [text("\n\nThen the build passed."), tool, user]) {
       const { sent } = setup();

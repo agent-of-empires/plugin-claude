@@ -176,8 +176,10 @@ function readText(turn: Turn, chunk: string, limits: TurnLimits, sessionId: stri
     return [];
   }
   const limit = limitFromText(turn.text, limits.now()) ?? limitWithoutReset(turn.text);
+  // Only one sent window can be taken back, so another window's goes first.
+  const replaced = turn.sent && (turn.sent.window ?? "") !== (limit.window ?? "") ? takeBack(turn) : [];
   turn.sent = limit;
-  return [limit];
+  return [...replaced, limit];
 }
 
 /** While the load window says a session is loading, its frames are a replay and emit nothing. */
