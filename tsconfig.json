@@ -5,6 +5,7 @@
     "moduleResolution": "NodeNext",
     "outDir": ".aoe-build/dist",
     "rootDir": "src",
+    "types": ["node"],
     "strict": true,
     "declaration": true,
     "sourceMap": true,
