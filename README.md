@@ -62,7 +62,9 @@ drops its own tailer.
   `Bash` and `Workflow` tasks, `TaskStop`, `ScheduleWakeup` and `Monitor` become
   `_meta.aoe` lifecycle primitives, and task ends and workflow progress are read from
   Claude's transcript under `CLAUDE_CONFIG_DIR` (else `~/.claude`), or inside the
-  container for a sandbox launch. A wakeup carries a lease until its wake time, plus 30
+  container for a sandbox launch. A Workflow uses only `workflow_run` on the
+  wire (one task lease and one Background pane row); the tracker keeps its task id
+  locally for transcript notifications and `TaskStop`. A wakeup carries a lease until its wake time, plus 30
   minutes while its prompt is still open (renewed past an hour), or until a prompt of
   its session opens or ends before that; core refuses a conversation reset while it is
   held. A `usage_update` that carries `_claude/rateLimit` becomes `rate_limit`, and a
@@ -128,8 +130,8 @@ replaces core's bundled Claude profile as a whole, so every presentation field o
 
 ## Terminal tool claim
 
-The manifest claims the bundled `claude` terminal tool and declares its launch, reply
-fallback, hooks and trust data.
+The manifest claims the bundled `claude` terminal tool and declares its launch,
+hooks, trust data and companion extension.
 
 - Interim cost of claiming the terminal tool: new claude sessions get no
   `--resume`/`--session-id` and no conversation id capture (the plugin cannot declare
@@ -142,12 +144,57 @@ fallback, hooks and trust data.
   `~/.claude/settings.json` now fails the hook install instead of being read as empty (the
   bundled fallback is non-strict). Do not feature or release the plugin before #3 and #4 land.
 
+## Pane approvals
+
+`replies = true` and `[agent_integrations.extension]` ship the Claude Code companion
+extension in `claude-extension/` under `~/.claude/skills/agent-of-empires-claude/`. Claude
+Code's skills-directory plugin loader auto-loads that directory because it holds
+`.claude-plugin/plugin.json` and `hooks/hooks.json`; no marketplace or separate register
+step is needed. `claude plugin list` shows it as `agent-of-empires-claude@skills-dir`
+(loaded) and `claude plugin details agent-of-empires-claude@skills-dir` lists its
+`PermissionRequest` hook (checked on Claude Code 2.1.358). Its `PermissionRequest` hook
+(`scripts/permission-request.mjs`, invoked by the shell-form `command` string in
+`hooks/hooks.json`) writes the pending approval to
+`integration-agent-of-empires.claude.json` in the session's hook directory with
+`reply_keys = ["F12"]` and refreshes it every 5 seconds. The report title carries the full
+operation as JSON without clipping; if the full prompt cannot fit the 64 KiB report, the
+hook publishes nothing and Claude keeps its own dialog. When Claude offers permission
+suggestions, the title also states each destination (persistence) and rule scope that
+allow always grants; it does not offer allow always when a suggestion cannot be stated in
+full. The host shows the prompt and writes `integration-agent-of-empires.claude.reply.json`
+when the user answers; the hook reads that reply, answers the permission in-process (allow,
+allow always with the permission suggestions, or deny) and removes the report and reply
+files. It does not publish for `AskUserQuestion`, for `dontAsk`/`bypassPermissions`, outside
+an AoE instance, or for a conversation the session-id sidecar names differently.
+
+A Yes in Claude's own terminal dialog does not terminate Claude's `PermissionRequest`
+hook, so the hook also watches the session transcript for the `call-started` entry Claude
+writes when the permission is accepted, and stops and removes its report immediately
+(including for a long-running command). Lifecycle hooks (`UserPromptSubmit`, `Stop`,
+`StopFailure`, `Interrupt`, `SessionEnd`) run `scripts/retire-report.mjs` to retire the
+session's report as a fallback; `PostToolUse` and `PostToolUseFailure` preserve the report
+because an earlier call with the same tool and input cannot be told apart from a pending
+prompt. If another live
+prompt replaces the report, the previous hook notices it no longer owns the file and exits
+without touching the new one. The `PermissionRequest` hook has a 1800 second timeout: when
+it expires Claude stops the hook and the AoE prompt disappears while Claude's own terminal
+dialog stays open, so answer in the terminal or from AoE before then.
+
+The built-in `reply_fallback` keys (`1`, `2`, `3`) are gone because the manifest refuses
+them with native replies enabled. With `replies = true`, skipping the companion extension
+loses the `1`/`2`/`3` approval keys in AoE for Claude: no prompt is published, Claude keeps
+its own dialog and the pane hooks keep status detection.
+
 ## Layout
 
 ```
-aoe-plugin.toml        the manifest (runtime worker, claude tool launch/hooks/trust, ACP takeover)
+aoe-plugin.toml        the manifest (runtime worker, claude tool launch/hooks/trust, ACP takeover, companion extension)
 package.json           build + dev tooling (tsc, eslint, vitest)
 tsconfig.json
+claude-extension/      the Claude Code plugin installed by the companion extension
+  .claude-plugin/plugin.json
+  hooks/hooks.json     PermissionRequest and lifecycle cleanup hook declarations
+  scripts/             report/reply helpers, the PermissionRequest hook and lifecycle cleanup
 src/
   index.ts             the JSON-RPC worker loop
   rpc.ts               response builders
@@ -159,7 +206,8 @@ src/
 scripts/
   write-aoe-wrapper.mjs generates the plugin-relative launchers
   bench-proxy.mjs      added latency and peak RSS of claude-proxy (CI parity job)
-test/                  worker-contract and framing tests
+test/                  worker-contract, framing and extension tests
+test/extension/        PermissionRequest hook and report/reply helper tests
 test/interpreters/     interpreter, tailer and tracker tests
 test/e2e/              install smoke, proxy-hello lint-stream check, parity launch cases and the subagent child
                        case against the pinned aoe release (npm run test:e2e, npm run test:parity; both need
@@ -215,7 +263,7 @@ and the [plugin API reference](https://agent-of-empires.com/docs/api/plugin-api/
 ## Release
 
 release-please opens a `chore(release): X.Y.Z` PR on every push to `main`;
-merging it tags and publishes a release with a source archive and its `sha256`.
+merging it creates a draft. The release workflow checks and packages that commit before publication.
 See [RELEASING.md](RELEASING.md).
 
 ## License

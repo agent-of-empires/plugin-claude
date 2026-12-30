@@ -1,9 +1,9 @@
-// Claude's off-turn work as `_meta.aoe` lifecycle primitives, ported 1:1 from
+// Claude's off-turn work as `_meta.aoe` lifecycle primitives, adapted from
 // core's `src/acp/acp_client/raw_input.rs`:
 //
 //   Bash with toolResponse.backgroundTaskId     -> background_task started + monitor
-//   Workflow with status "async_launched"       -> background_task + workflow_run started
-//   TaskStop "Successfully stopped task ..."    -> background_task ended (stopped)
+//   Workflow with status "async_launched"       -> workflow_run started
+//   TaskStop "Successfully stopped task ..."    -> the tracked background_task (stopped) or workflow_run ended
 //   ScheduleWakeup with rawInput.delaySeconds   -> wakeup + a lease
 //   Monitor with rawInput.description/.command  -> monitor
 //

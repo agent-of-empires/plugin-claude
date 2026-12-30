@@ -1,0 +1,4 @@
+{
+  "name": "agent-of-empires-claude",
+  "description": "Publishes Claude Code permission prompts to Agent of Empires and answers them from its reply file."
+}
