@@ -13,8 +13,8 @@
 // Claiming `rate_limit` also turns off core's reading of a limit that comes only as text
 // (`AgentTurnText`): a turn nobody prompted, whose whole output is one limit sentence. Such a
 // sentence becomes a rejected window too, taken back when the turn goes on. One whose reset
-// cannot be read names none, and core parks it on its unknown-reset schedule. Core 1.31.0
-// ignores a rejected window with no reset (agent-of-empires#8047).
+// cannot be read, or has just passed, names none, and core parks it on its unknown-reset
+// schedule. Core 1.31.0 ignores a rejected window with no reset (agent-of-empires#8047).
 
 import { isObject } from "../proxy-sdk/envelope.js";
 import type { Emission, Frame, Interpreter, OverageStatus, RateLimit, RateLimitStatus } from "../proxy-sdk/index.js";
@@ -106,10 +106,17 @@ export class TurnLimits {
   }
 }
 
-/** The next frame starts another turn that nobody prompted. The window stays sent: core parks on it a moment later. */
+/**
+ * The next frame starts another turn that nobody prompted. The window stays sent: core parks on it
+ * a moment later. It can still be taken back, so Claude's report of that window stays too.
+ */
 function startOver(turn: Turn): void {
   turn.rejected.clear();
-  turn.undated.clear();
+  for (const window of turn.undated.keys()) {
+    if (!turn.sent || (turn.sent.window ?? "") !== window) {
+      turn.undated.delete(window);
+    }
+  }
   turn.text = "";
 }
 

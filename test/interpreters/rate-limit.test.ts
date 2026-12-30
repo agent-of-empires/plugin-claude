@@ -130,6 +130,18 @@ describe("a limit that comes only as text", () => {
     expect(setup().sent(report("rejected", "seven_day", 0), text(NOTICE), tool).slice(1)).toEqual([REJECTED, TAKEN_BACK]);
   });
 
+  it("keeps Claude's report of a window that stays sent past the end of its turn", () => {
+    const bare = { status: "rejected", resets_at: null, window: "five_hour", overage: null };
+    const unreported = report("rejected", "five_hour", 0);
+    expect(setup().sent(text(NOTICE), unreported, done, tool)).toEqual([REJECTED, bare, TAKEN_BACK, bare]);
+    const { sent, wait } = setup();
+    expect(sent(text(NOTICE), unreported)).toEqual([REJECTED, bare]);
+    wait(120_000);
+    expect(sent(tool)).toEqual([TAKEN_BACK, bare]);
+    // With no window sent for it, a report ends with its turn.
+    expect(setup().sent(report("rejected", "seven_day", 0), done, text("You've hit your weekly limit"), tool)).toHaveLength(3);
+  });
+
   it("takes the window back when the turn goes on", () => {
     for (const next of [text("\n\nThen the build passed."), tool, user]) {
       const { sent } = setup();
@@ -178,7 +190,8 @@ describe("a limit that comes only as text", () => {
   it("sends a window with no reset when it cannot read one, and takes it back", () => {
     const bare = { status: "rejected", resets_at: null, window: null, overage: null };
     const taken = { status: "allowed", resets_at: null, window: null, overage: null };
-    for (const notice of ["You've hit your limit", "You've hit your limit · resets 3pm"]) {
+    // The last one's reset has just passed.
+    for (const notice of ["You've hit your limit", "You've hit your limit · resets 3pm", "You've hit your limit · resets 10am (UTC)"]) {
       expect(setup().sent(text(notice), tool)).toEqual([bare, taken]);
     }
     // A five-hour window cannot reset this far out.

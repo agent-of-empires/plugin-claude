@@ -69,9 +69,9 @@ drops its own tailer.
   `turn_error` sent just before that error. Both ride on `ephemeral` frames. A
   `rate_limit` error also carries its reset time, from its quota report or its message. A
   turn nobody prompted whose whole output is one limit sentence becomes a `rate_limit`
-  too, with the reset time the sentence names. A sentence whose reset cannot be read names
-  none: core parks the session and retries later. Core 1.31.0 ignores such a window, so it
-  does not park there (agent-of-empires#8047). The
+  too, with the reset time the sentence names. A sentence whose reset cannot be read, or has
+  just passed, names none: core parks the session and retries later. Core 1.31.0 ignores
+  such a window, so it does not park there (agent-of-empires#8047). The
   flag is off by default because core still parses Claude's own `_meta` on a proxied
   stream and would emit each of these twice. The flag goes away once core gates both that
   parsing and `spawn_task_tailer` on `is_proxied()`.
