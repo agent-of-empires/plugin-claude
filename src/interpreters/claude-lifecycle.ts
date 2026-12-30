@@ -3,14 +3,17 @@
 //
 //   Bash with toolResponse.backgroundTaskId     -> background_task started + monitor
 //   Workflow with status "async_launched"       -> workflow_run started
-//   TaskStop "Successfully stopped task ..."    -> the tracked background_task (stopped) or workflow_run ended
+//   TaskStop "Successfully stopped task ..."    -> the tracked task or Monitor (stopped) or workflow_run ended
 //   ScheduleWakeup with rawInput.delaySeconds   -> wakeup + a lease
 //   Monitor with rawInput.description/.command  -> monitor
+//   Monitor with toolResponse.taskId            -> nothing yet: its end is followed
 //
 // Every emission rides on a `tool_call_update` of the same tool call with no other
 // field: the lifecycle primitives are forbidden with `ephemeral: true`, so the
 // frame reaches the reducer as an empty update. The ends of tasks come from the
-// transcript, see `task-transcript.ts`.
+// transcript, see `task-transcript.ts`. A background Bash that ends with a known
+// status gets a second `ended`, under its tool call id, for its monitor. A
+// Monitor gets only that one: on exit, TaskStop or its timeout.
 
 import { isObject, LEASE_TTL_MAX_MS } from "../proxy-sdk/envelope.js";
 import type { AoePrimitives, Emission, Frame, Interpreter, LeaseOp } from "../proxy-sdk/index.js";
@@ -35,6 +38,8 @@ const MAX_DELAY_SECS = 3600;
 /** Core's grace after a wake time while the prompt is still open (`OFF_PROTOCOL_WORK_GRACE_FLOOR`). */
 const PROMPT_GRACE_MS = 30 * 60_000;
 
+const MAX_TIMER_MS = 2 ** 31 - 1;
+
 const NUMERIC = /^[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?$/;
 
 /** `delaySeconds` as a finite, non-negative number of seconds, at most an hour: a number or a numeric string. */
@@ -55,7 +60,7 @@ function metadataOnly(update: Record<string, unknown>): boolean {
 
 /**
  * Side effect: a launch calls `tracker.open`, which starts the tailers that end
- * the task and renews its lease. `now` is the clock, in epoch milliseconds.
+ * the task and, except for a Monitor, renews its lease. `now` is the clock, in epoch milliseconds.
  * While `loadWindow` says a session is loading, its frames are a replay of old
  * tool calls: they emit nothing and open no task (core drops them too). When a prompt
  * opens or ends there, the session's wakeup lease is released through `tracker.send`.
@@ -216,6 +221,15 @@ export function createClaudeLifecycle(tracker: Tracker, now: () => number = Date
         const started = tracker.open({ sessionId, taskId, toolCallId, workflow: { runId, name, transcriptDir } });
         return started ? [started] : [];
       }
+      case "Monitor": {
+        const taskId = text(response.taskId);
+        if (taskId) {
+          const { timeoutMs } = response;
+          const timed = typeof timeoutMs === "number" && Number.isInteger(timeoutMs) && timeoutMs > 0 && timeoutMs <= MAX_TIMER_MS;
+          tracker.open({ sessionId, taskId, toolCallId, watch: timed ? { timeoutMs } : {} });
+        }
+        return [];
+      }
       case "TaskStop": {
         const taskId = text(response.task_id);
         const message = response.message;
@@ -223,8 +237,7 @@ export function createClaudeLifecycle(tracker: Tracker, now: () => number = Date
           return [];
         }
         // Only a task this tracker holds open can end: an end needs its start.
-        const ended = tracker.end(sessionId, taskId, { status: "stopped" });
-        return ended ? [ended] : [];
+        return tracker.end(sessionId, taskId, { status: "stopped" });
       }
       default:
         return [];

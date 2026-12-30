@@ -1,6 +1,6 @@
 // claude-proxy end to end: spawns the built entrypoint (run `npm run build` first).
 import { execFileSync, spawn } from "node:child_process";
-import { chmodSync, closeSync, existsSync, fstatSync, mkdirSync, mkdtempSync, openSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, closeSync, constants, existsSync, fstatSync, mkdirSync, mkdtempSync, openSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
@@ -210,6 +210,29 @@ describe("claude-proxy", () => {
     expect(JSON.stringify(init)).toBe(JSON.stringify(JSON.parse(want[0])));
     expect(got.slice(1)).toEqual(want.slice(1));
     expect(proxied.code).toBe(direct.code);
+  });
+
+  it("relays a line that arrives in many chunks", async () => {
+    const line = JSON.stringify({ jsonrpc: "2.0", method: "x", params: { text: "a".repeat(1 << 20) } });
+    const out = await run(process.execPath, [PROXY, process.execPath, ACP_ADAPTER, "echo"], { input: [line] });
+    expect(lines(out.stdout)).toEqual([line]);
+  });
+
+  // The pending write must not keep the process alive past the kill grace.
+  it("exits when the worker stops reading", async () => {
+    const fifo = join(dir, "unread");
+    execFileSync("mkfifo", [fifo]);
+    // A reader that never reads. Non-blocking, so this open does not wait for the writer.
+    const reader = openSync(fifo, constants.O_RDONLY | constants.O_NONBLOCK);
+    try {
+      // The line is far larger than the fifo's buffer, so its write stays pending.
+      const line = JSON.stringify({ jsonrpc: "2.0", method: "x", params: { text: "a".repeat(1 << 21) } });
+      const argv = ["-c", 'exec "$0" "$@" >"$UNREAD"', LAUNCHER, process.execPath, ACP_ADAPTER, "echo"];
+      const out = await run("sh", argv, { env: { ...process.env, UNREAD: fifo }, input: [line] });
+      expect(out.code).toBe(1);
+    } finally {
+      closeSync(reader);
+    }
   });
 
   it("passes fd 9 to the adapter at the same number when the argv names /dev/fd/9", async () => {

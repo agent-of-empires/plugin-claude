@@ -66,7 +66,7 @@ export function buildInterpreters(
     dispose() {
       // The tailers and renewal timers stop with the session.
       tracker.dispose();
-      // The listener left stdin flowing: a failed start never attaches the proxy's own, so nothing else lets the process exit.
+      // The listener left stdin flowing, and a failed start never attaches the proxy's own, which would pause it.
       process.stdin.off("data", sniff);
       process.stdin.off("end", flush);
       process.stdin.pause();

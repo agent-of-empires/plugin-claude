@@ -3,26 +3,34 @@
 const LF = 0x0a;
 
 export class LineSplitter {
-  private pending: Buffer = Buffer.alloc(0);
+  // The pieces of the unfinished line, joined once when it ends, so a long line
+  // is not copied or scanned again for every chunk.
+  private pending: Buffer[] = [];
 
   /** Returns every complete line in the data so far, each with its delimiter. */
   push(chunk: Buffer): Buffer[] {
-    const data = this.pending.length === 0 ? chunk : Buffer.concat([this.pending, chunk]);
     const lines: Buffer[] = [];
     let start = 0;
-    for (let i = data.indexOf(LF, start); i !== -1; i = data.indexOf(LF, start)) {
-      lines.push(data.subarray(start, i + 1));
+    for (let i = chunk.indexOf(LF); i !== -1; i = chunk.indexOf(LF, start)) {
+      const tail = chunk.subarray(start, i + 1);
+      lines.push(this.pending.length === 0 ? tail : Buffer.concat([...this.pending, tail]));
+      this.pending = [];
       start = i + 1;
     }
-    this.pending = Buffer.from(data.subarray(start));
+    if (start < chunk.length) {
+      this.pending.push(Buffer.from(chunk.subarray(start)));
+    }
     return lines;
   }
 
   /** The final unterminated chunk, if any. */
   end(): Buffer | null {
-    const rest = this.pending;
-    this.pending = Buffer.alloc(0);
-    return rest.length > 0 ? rest : null;
+    if (this.pending.length === 0) {
+      return null;
+    }
+    const rest = Buffer.concat(this.pending);
+    this.pending = [];
+    return rest;
   }
 }
 

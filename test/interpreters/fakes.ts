@@ -76,6 +76,16 @@ export class FakeFiles implements FileSource {
   };
 }
 
+/** The transcript line Claude Code writes when a task ends. */
+export const notification = (taskId: string, status: string, summary?: string, toolCallId = "toolu_1") =>
+  JSON.stringify({
+    type: "queue-operation",
+    operation: "enqueue",
+    content: `<task-notification>\n<task-id>${taskId}</task-id>\n<tool-use-id>${toolCallId}</tool-use-id>\n<status>${status}</status>\n${
+      summary === undefined ? "" : `<summary>${summary}</summary>\n`
+    }</task-notification>`,
+  }) + "\n";
+
 /** Lets pending promise continuations and zero-delay timers run under fake timers. */
 export async function settle(ms = 0): Promise<void> {
   const { vi } = await import("vitest");
