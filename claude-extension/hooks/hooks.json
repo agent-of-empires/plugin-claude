@@ -1,5 +1,5 @@
 {
-  "description": "Publish Claude Code permission prompts to Agent of Empires and answer them from its reply file. The PermissionRequest hook stops after its 600 second timeout: Claude removes the AoE prompt while its own terminal dialog stays open.",
+  "description": "Publish Claude Code permission prompts to Agent of Empires and answer them from its reply file. The PermissionRequest hook stops after its 1800 second timeout: Claude removes the AoE prompt while its own terminal dialog stays open.",
   "hooks": {
     "PermissionRequest": [
       {
@@ -7,7 +7,7 @@
           {
             "type": "command",
             "command": "node \"${CLAUDE_PLUGIN_ROOT}/scripts/permission-request.mjs\"",
-            "timeout": 600,
+            "timeout": 1800,
             "statusMessage": "Waiting for approval in Agent of Empires"
           }
         ]

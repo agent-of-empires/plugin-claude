@@ -17,6 +17,7 @@ import {
   resolveInstanceId,
   sessionBindingAllows,
   sessionIdLeaf,
+  withDirectoryLock,
 } from "./report.mjs";
 
 function readHookInput() {
@@ -53,23 +54,33 @@ function main() {
   ) {
     return;
   }
-  const report = readPublishedReport(paths.dir);
-  if (!report || report.provider_session_id !== sessionId) return;
   const event = input.hook_event_name;
-  if (event === "PostToolUse" || event === "PostToolUseFailure") {
-    const prompt = isRecord(report.prompt) ? report.prompt : undefined;
-    if (
-      !prompt ||
-      typeof input.tool_name !== "string" ||
-      typeof prompt.title !== "string" ||
-      !approvalTitleMatches(prompt.title, input.tool_name, input.tool_input)
-    ) {
-      return;
-    }
-  } else if (!SESSION_EVENTS.has(event)) {
+  if (event !== "PostToolUse" && event !== "PostToolUseFailure" && !SESSION_EVENTS.has(event)) {
     return;
   }
-  removeReport(paths.dir);
+  // Hold the directory lock across validation and removal so a concurrent
+  // publisher cannot replace the report between reading it and unlinking it:
+  // retirement of a finished request can never remove a newer prompt's report.
+  try {
+    withDirectoryLock(paths.dir, () => {
+      const report = readPublishedReport(paths.dir);
+      if (!report || report.provider_session_id !== sessionId) return;
+      if (event === "PostToolUse" || event === "PostToolUseFailure") {
+        const prompt = isRecord(report.prompt) ? report.prompt : undefined;
+        if (
+          !prompt ||
+          typeof input.tool_name !== "string" ||
+          typeof prompt.title !== "string" ||
+          !approvalTitleMatches(prompt.title, input.tool_name, input.tool_input)
+        ) {
+          return;
+        }
+      }
+      removeReport(paths.dir);
+    });
+  } catch {
+    // Lock timeout or I/O failure: leave the report for another lifecycle hook.
+  }
 }
 
 main();

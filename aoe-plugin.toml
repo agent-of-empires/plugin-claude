@@ -82,7 +82,7 @@ provider_versions = [">=1.0.0"]
 # report while the prompt waits and answers the reply file in-process. The hook also stops and
 # removes its report when the user answers in Claude's terminal dialog; lifecycle hooks retire
 # a report if the hook cannot observe that answer, and an owner check stops concurrent hooks
-# fighting over the single report file. After the hook's 600 second timeout Claude stops it and
+# fighting over the single report file. After the hook's 1800 second timeout Claude stops it and
 # the AoE prompt disappears while Claude's own terminal dialog stays open. `reply_fallback` is
 # refused with native replies enabled, so the built-in 1/2/3 keystrokes are gone; with
 # replies = true, skipping the companion extension loses the 1/2/3 approval keys in AoE for

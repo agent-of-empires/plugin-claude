@@ -169,7 +169,7 @@ writes when the permission is accepted, and stops and removes its report immedia
 `PostToolUseFailure`, `Stop`, `StopFailure`, `Interrupt`, `SessionEnd`) run
 `scripts/retire-report.mjs` to retire a matching report as a fallback. If another live
 prompt replaces the report, the previous hook notices it no longer owns the file and exits
-without touching the new one. The `PermissionRequest` hook has a 600 second timeout: when
+without touching the new one. The `PermissionRequest` hook has a 1800 second timeout: when
 it expires Claude stops the hook and the AoE prompt disappears while Claude's own terminal
 dialog stays open, so answer in the terminal or from AoE before then.
 

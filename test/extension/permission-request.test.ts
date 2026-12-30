@@ -132,11 +132,11 @@ describe("companion plugin package", () => {
     expect(handlers[0]).toMatchObject({
       type: "command",
       command: 'node "${CLAUDE_PLUGIN_ROOT}/scripts/permission-request.mjs"',
-      timeout: 600,
+      timeout: 1800,
     });
     expect(handlers[0]).not.toHaveProperty("args");
     expect(String(handlers[0].command)).toContain("${CLAUDE_PLUGIN_ROOT}/scripts/permission-request.mjs");
-    expect(hooks.description).toContain("600 second timeout");
+    expect(hooks.description).toContain("1800 second timeout");
 
     const lifecycle = [
       "UserPromptSubmit",
@@ -774,5 +774,35 @@ describe("PermissionRequest hook process", () => {
       expect(result.stdout).toBe("");
       expect(existsSync(reportPath(dir))).toBe(false);
     }
+  });
+
+  it("resolves pending approvals when terminal answer is received before first report write", async () => {
+    const { dir, bin, env } = setupEnv();
+    const transcript = path.join(dir, "transcript.jsonl");
+    writeFileSync(transcript, "");
+    // A slow `claude --version` gives time for the terminal answer to arrive
+    // while the version lookup blocks the hook setup.
+    writeFileSync(
+      path.join(bin, "claude"),
+      `#!/bin/sh\nsleep 0.6\necho "2.1.337 (Claude Code)"\n`,
+    );
+    chmodSync(path.join(bin, "claude"), 0o755);
+    const input = {
+      ...baseInput,
+      transcript_path: transcript,
+      tool_input: { command: "sleep 60", description: "Sleep for 60s" },
+      permission_suggestions: [],
+    };
+    const hook = runHook(input, env);
+    await new Promise((resolve) => setTimeout(resolve, 200));
+    appendFileSync(
+      transcript,
+      `${JSON.stringify({ type: "call-started", name: "Bash", input: input.tool_input })}\n`,
+    );
+    const result = await hook.done;
+    expect(result.code, result.stderr).toBe(0);
+    // No report file should exist because it was resolved before publication
+    expect(existsSync(reportPath(dir))).toBe(false);
+    expect(result.stdout).toBe("");
   });
 });

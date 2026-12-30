@@ -39,11 +39,49 @@ export const FALLBACK_PROVIDER_VERSION = "1.0.0";
 export const SESSION_SOURCE_ENV = "AOE_SESSION_SOURCE";
 export const INTEGRATION_DIR_ENV = "AOE_INTEGRATION_DIR";
 export const SESSION_ID_NAME = "session_id";
+export const LOCK_NAME = ".integration.lock";
+export const LOCK_TIMEOUT_MS = 5_000;
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 const CANONICAL_LAUNCH = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 const INSTANCE_ID = /^[A-Za-z0-9_-]{1,128}$/;
 // Tools whose PermissionRequest dialog is a question, not an approval.
 export const SKIP_TOOLS = new Set(["AskUserQuestion"]);
+
+function sleepSync(ms) {
+  const start = Date.now();
+  while (Date.now() - start < ms) {}
+}
+
+/** Synchronous directory lock shared by report publishers and retirement. */
+export function withDirectoryLock(dir, callback) {
+  const lockPath = path.join(dir, LOCK_NAME);
+  const deadline = Date.now() + LOCK_TIMEOUT_MS;
+  for (;;) {
+    let descriptor;
+    try {
+      descriptor = openSync(lockPath, constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL, 0o600);
+    } catch (error) {
+      if (!isRecord(error) || error.code !== "EEXIST") throw error;
+      if (Date.now() > deadline) throw new Error("integration directory lock timed out");
+      sleepSync(1);
+      continue;
+    }
+    try {
+      return callback();
+    } finally {
+      try {
+        closeSync(descriptor);
+      } catch {
+        // Nothing to close.
+      }
+      try {
+        unlinkSync(lockPath);
+      } catch {
+        // Nothing to remove.
+      }
+    }
+  }
+}
 
 export function isRecord(value) {
   return !!value && typeof value === "object" && !Array.isArray(value);
@@ -338,35 +376,39 @@ export function writeReport(dir, snapshot, { sandboxed, uid }) {
   }
   const mode = sandboxed ? 0o644 : 0o600;
   const target = path.join(dir, SNAPSHOT_NAME);
-  const temporary = path.join(dir, `.${SNAPSHOT_NAME}.${process.pid}.${randomBytes(8).toString("hex")}.tmp`);
-  let descriptor;
-  try {
-    descriptor = openSync(
-      temporary,
-      constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL | constants.O_NOFOLLOW,
-      mode,
-    );
-    fchmodSync(descriptor, mode);
-    writeFileSync(descriptor, bytes);
-    fsyncSync(descriptor);
-    closeSync(descriptor);
-    descriptor = undefined;
-    renameSync(temporary, target);
-  } catch (error) {
-    if (descriptor !== undefined) {
-      try {
-        closeSync(descriptor);
-      } catch {
-        // Nothing to close.
-      }
-    }
+  // Hold the directory lock so a lifecycle hook cannot retire a report that
+  // is being replaced by this publish or heartbeat rewrite.
+  return withDirectoryLock(dir, () => {
+    const temporary = path.join(dir, `.${SNAPSHOT_NAME}.${process.pid}.${randomBytes(8).toString("hex")}.tmp`);
+    let descriptor;
     try {
-      unlinkSync(temporary);
-    } catch {
-      // Nothing to remove.
+      descriptor = openSync(
+        temporary,
+        constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL | constants.O_NOFOLLOW,
+        mode,
+      );
+      fchmodSync(descriptor, mode);
+      writeFileSync(descriptor, bytes);
+      fsyncSync(descriptor);
+      closeSync(descriptor);
+      descriptor = undefined;
+      renameSync(temporary, target);
+    } catch (error) {
+      if (descriptor !== undefined) {
+        try {
+          closeSync(descriptor);
+        } catch {
+          // Nothing to close.
+        }
+      }
+      try {
+        unlinkSync(temporary);
+      } catch {
+        // Nothing to remove.
+      }
+      throw error;
     }
-    throw error;
-  }
+  });
 }
 
 export function prepareApprovalReport(input, { env, instanceId, providerVersion, writerPid, promptId }) {
@@ -421,8 +463,10 @@ export function removeReport(dir) {
 }
 
 export function removeOwnedReport(dir, snapshot) {
-  if (!ownsReport(dir, snapshot)) return false;
-  return removeReport(dir);
+  return withDirectoryLock(dir, () => {
+    if (!ownsReport(dir, snapshot)) return false;
+    return removeReport(dir);
+  });
 }
 
 export function removeReply(dir) {

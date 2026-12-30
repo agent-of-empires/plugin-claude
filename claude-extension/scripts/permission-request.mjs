@@ -66,6 +66,13 @@ async function main() {
   if (sessionId === "" || !sessionBindingAllows(paths.dir, sessionIdLeaf(env[SESSION_SOURCE_ENV]), sessionId)) {
     return;
   }
+  // Observe terminal answers before any blocking setup so an answer received
+  // while the provider version is being looked up still prevents publication.
+  const callStarted = createCallStartedWatcher(
+    input.transcript_path,
+    input.tool_name,
+    input.tool_input,
+  );
   const report = prepareApprovalReport(input, {
     env,
     instanceId,
@@ -75,11 +82,7 @@ async function main() {
   });
   if (!report) return;
   const { snapshot, prompt } = report;
-  const callStarted = createCallStartedWatcher(
-    input.transcript_path,
-    input.tool_name,
-    input.tool_input,
-  );
+  if (callStarted.check()) return;
   let finished = false;
   const cleanup = () => {
     if (finished) return;
