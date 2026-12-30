@@ -104,7 +104,7 @@ describe("claude lifecycle interpreter", () => {
     });
   });
 
-  describe("Workflow (core: workflow_launch_starts_a_task)", () => {
+  describe("Workflow", () => {
     // Trimmed from a real claude-agent-acp 0.96 launch result.
     const launched = {
       status: "async_launched",
@@ -117,13 +117,23 @@ describe("claude lifecycle interpreter", () => {
     };
     const without = (key: string) => Object.fromEntries(Object.entries(launched).filter(([k]) => k !== key));
 
-    it("starts a task and a run (BackgroundTaskStarted{workflow})", () => {
+    it("starts exactly one run, not a second background shell", () => {
       const e = only(metadata("toolu_1", "Workflow", launched));
       expect(e.update).toEqual(CARRIER("toolu_1"));
       expect(expectValid(e)).toMatchObject({
-        background_task: { id: "wfgxmundi", state: "started", ttl_ms: 60_000 },
         workflow_run: { id: "wf_c10b3836-59f", state: "started", ttl_ms: 60_000, progress: { label: "acp-0991-issue-drafts" } },
       });
+      expect(e.aoe).not.toHaveProperty("background_task");
+    });
+
+    it("stops a workflow by its local task id, on the original launching call", () => {
+      only(metadata("toolu_1", "Workflow", launched));
+      const stop = { task_id: launched.taskId, message: "Successfully stopped task: wfgxmundi" };
+      const e = only(metadata("toolu_2", "TaskStop", stop));
+      expect(e.update).toEqual(CARRIER("toolu_1"));
+      expect(expectValid(e)).toMatchObject({ workflow_run: { id: launched.runId, state: "ended" } });
+      expect(e.aoe).toEqual({ workflow_run: { id: launched.runId, state: "ended" } });
+      expect(interpret(metadata("toolu_3", "TaskStop", stop))).toEqual([]);
     });
 
     it("labels an unnamed run Workflow", () => {

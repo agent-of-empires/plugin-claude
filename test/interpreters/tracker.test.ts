@@ -118,12 +118,19 @@ describe("Tracker", () => {
     expect(tracker.open({ ...launch, taskId: "extra" })).not.toBeNull();
   });
 
-  it("counts a workflow run against MAX_OPEN as well as its task", () => {
+  it("preserves the two tracking slots of a workflow at MAX_OPEN", () => {
     for (let i = 0; i < MAX_OPEN - 1; i += 1) {
       tracker.open({ ...launch, taskId: `t-${i}` });
     }
     expect(tracker.open({ ...launch, taskId: "wf", workflow: { runId: "wf_1", name: "w", transcriptDir: DIR } })).toBeNull();
     expect(tracker.open({ ...launch, taskId: "plain" })).not.toBeNull();
+    expect(tracker.end(SESSION, "t-0", {})).not.toBeNull();
+    expect(tracker.end(SESSION, "t-1", {})).not.toBeNull();
+    expect(tracker.open({ ...launch, taskId: "wf", workflow: { runId: "wf_1", name: "w", transcriptDir: DIR } })).not.toBeNull();
+    expect(tracker.open({ ...launch, taskId: "extra" })).toBeNull();
+    expect(tracker.end(SESSION, "wf", {})).not.toBeNull();
+    expect(tracker.open({ ...launch, taskId: "extra" })).not.toBeNull();
+    expect(tracker.open({ ...launch, taskId: "extra2" })).not.toBeNull();
   });
 
   it("dispose closes the file source", () => {
@@ -145,28 +152,72 @@ describe("Tracker", () => {
   describe("a workflow run", () => {
     const wf = { ...launch, taskId: "wfgxmundi", workflow: { runId: "wf_1", name: "drafts", transcriptDir: DIR } };
 
-    it("starts with the task, reports journal progress and ends with the task", async () => {
+    it("emits only a run, reports journal progress and ends with its task", async () => {
       files.put(`${DIR}/journal.jsonl`, '{"type":"started","agentId":"a1"}\n{"type":"started","agentId":"a2"}\n{"type":"result","agentId":"a1"}\n');
       const started = tracker.open(wf)!;
       expect(expectValid(started)).toMatchObject({
-        background_task: { id: "wfgxmundi", state: "started", ttl_ms: TASK_TTL_MS },
         workflow_run: { id: "wf_1", state: "started", ttl_ms: TASK_TTL_MS, progress: { label: "drafts" } },
       });
+      expect(started.aoe).not.toHaveProperty("background_task");
       await settle();
       expect(emitted).toHaveLength(1);
       expect(expectValid(emitted[0]).workflow_run).toEqual({ id: "wf_1", state: "started", ttl_ms: TASK_TTL_MS, progress: { label: "drafts", completed: 1, total: 2 } });
       // Renewals keep the latest progress.
       await settle(TASK_TTL_MS / 2);
       expect(expectValid(emitted.at(-1)!).workflow_run).toMatchObject({ progress: { completed: 1, total: 2 } });
+      for (const e of emitted) {
+        expect(expectValid(e)).not.toHaveProperty("background_task");
+      }
 
       files.append(TRANSCRIPT, notification("wfgxmundi", "completed"));
       files.fire();
       await settle(100);
       const ended = emitted.at(-1)!;
-      expect(expectValid(ended)).toMatchObject({
-        background_task: { id: "wfgxmundi", state: "ended", status: "completed" },
-        workflow_run: { id: "wf_1", state: "ended" },
-      });
+      expect(expectValid(ended)).toMatchObject({ workflow_run: { id: "wf_1", state: "ended" } });
+      expect(ended.aoe).toEqual({ workflow_run: { id: "wf_1", state: "ended" } });
+      expect(ended.update).toEqual({ sessionUpdate: "tool_call_update", toolCallId: "toolu_1" });
+      const count = emitted.length;
+      await settle(TASK_TTL_MS * 2);
+      expect(emitted).toHaveLength(count);
+      expect(tracker.end(SESSION, wf.taskId, { status: "completed" })).toBeNull();
+      expect(files.listeners.size).toBe(0);
+      expect(vi.getTimerCount()).toBe(0);
+    });
+
+    it("renews an open workflow without starting another pair of tailers", async () => {
+      files.put(`${DIR}/journal.jsonl`, "");
+      tracker.open(wf);
+      await settle();
+      const renewed = tracker.open(wf)!;
+      expect(expectValid(renewed)).toMatchObject({ workflow_run: { id: "wf_1", state: "started", ttl_ms: TASK_TTL_MS } });
+      expect(renewed.aoe).not.toHaveProperty("background_task");
+      expect(files.listeners.size).toBe(2);
+    });
+
+    it("ends only the run when the workflow's transcript cannot be found", async () => {
+      files.contents.clear();
+      const started = tracker.open(wf)!;
+      expect(started.aoe).not.toHaveProperty("background_task");
+      await settle();
+      expect(emitted).toHaveLength(1);
+      expect(expectValid(emitted[0])).toMatchObject({ workflow_run: { id: "wf_1", state: "ended" } });
+      expect(emitted[0].aoe).toEqual({ workflow_run: { id: "wf_1", state: "ended" } });
+      await settle(TASK_TTL_MS * 2);
+      expect(emitted).toHaveLength(1);
+    });
+
+    it("ends only the run once when stopped before its transcript notification", async () => {
+      tracker.open(wf);
+      await settle();
+      const stopped = tracker.end(SESSION, wf.taskId, { status: "stopped" })!;
+      expect(expectValid(stopped)).toMatchObject({ workflow_run: { id: "wf_1", state: "ended" } });
+      expect(stopped.aoe).toEqual({ workflow_run: { id: "wf_1", state: "ended" } });
+      expect(stopped.update).toEqual({ sessionUpdate: "tool_call_update", toolCallId: "toolu_1" });
+      files.append(TRANSCRIPT, notification(wf.taskId, "completed"));
+      files.fire();
+      await settle(TASK_TTL_MS * 2);
+      expect(emitted).toEqual([]);
+      expect(tracker.end(SESSION, wf.taskId, { status: "completed" })).toBeNull();
     });
 
     it("refuses a transcript directory outside the store, and still renews and ends", async () => {
@@ -176,6 +227,10 @@ describe("Tracker", () => {
       expect(emitted).toHaveLength(1);
       expect(expectValid(emitted[0]).workflow_run).toMatchObject({ progress: { label: "drafts" } });
       expect(emitted[0].aoe.workflow_run?.progress).toEqual({ label: "drafts" });
+      expect(emitted[0].aoe).not.toHaveProperty("background_task");
+      const ended = tracker.end(SESSION, wf.taskId, { status: "completed" })!;
+      expect(expectValid(ended)).toMatchObject({ workflow_run: { id: "wf_1", state: "ended" } });
+      expect(ended.aoe).toEqual({ workflow_run: { id: "wf_1", state: "ended" } });
     });
   });
 
