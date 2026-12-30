@@ -13,6 +13,7 @@ import {
   fchmodSync,
   fstatSync,
   fsyncSync,
+  linkSync,
   lstatSync,
   mkdirSync,
   openSync,
@@ -23,6 +24,7 @@ import {
   unlinkSync,
   writeFileSync,
 } from "node:fs";
+import { hostname } from "node:os";
 import path from "node:path";
 
 /** Must match `id` in aoe-plugin.toml: the report file is named after it. */
@@ -41,6 +43,9 @@ export const INTEGRATION_DIR_ENV = "AOE_INTEGRATION_DIR";
 export const SESSION_ID_NAME = "session_id";
 export const LOCK_NAME = ".integration.lock";
 export const LOCK_TIMEOUT_MS = 5_000;
+/** A lock older than this is stale even when its holder cannot be checked. */
+export const LOCK_STALE_MS = 30_000;
+const HOSTNAME = hostname();
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 const CANONICAL_LAUNCH = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 const INSTANCE_ID = /^[A-Za-z0-9_-]{1,128}$/;
@@ -52,19 +57,130 @@ function sleepSync(ms) {
   while (Date.now() - start < ms) {}
 }
 
+function lockHolderAlive(pid) {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (error) {
+    // EPERM means the process exists but belongs to another user.
+    return isRecord(error) && error.code === "EPERM";
+  }
+}
+
+/// Reads the lock file and its metadata. Returns undefined when the lock is
+/// gone or cannot be read as a regular file.
+function readLockHolder(lockPath) {
+  let descriptor;
+  try {
+    descriptor = openSync(lockPath, constants.O_RDONLY | constants.O_NOFOLLOW);
+    const stat = fstatSync(descriptor);
+    if (!stat.isFile()) return undefined;
+    const text = readFileSync(descriptor, "utf8");
+    let holder;
+    try {
+      holder = JSON.parse(text);
+    } catch {
+      holder = undefined;
+    }
+    return { stat, holder: isRecord(holder) ? holder : undefined };
+  } catch {
+    return undefined;
+  } finally {
+    if (descriptor !== undefined) closeSync(descriptor);
+  }
+}
+
+/// A lock is stale when its recorded holder on this host is dead, or when it is
+/// older than the age deadline (another host, unknown content, or a hung
+/// holder). A live holder on this host is protected until the age deadline.
+function lockStateIsStale(state, now) {
+  const age = now - state.stat.mtimeMs;
+  const holder = state.holder;
+  if (
+    holder &&
+    typeof holder.host === "string" &&
+    Number.isInteger(holder.pid) &&
+    holder.pid > 0 &&
+    holder.host === HOSTNAME &&
+    holder.pid !== process.pid
+  ) {
+    if (!lockHolderAlive(holder.pid)) return true;
+  }
+  return age > LOCK_STALE_MS;
+}
+
+export function lockIsStale(lockPath, now = Date.now()) {
+  const state = readLockHolder(lockPath);
+  return state ? lockStateIsStale(state, now) : false;
+}
+
+/// Removes a stale lock without deleting a fresh lock that replaced it. The
+/// lock is first renamed aside, so only the file with the checked identity is
+/// removed; a newer file is put back.
+function reclaimStaleLock(lockPath) {
+  const state = readLockHolder(lockPath);
+  if (!state) return;
+  const now = Date.now();
+  if (!lockStateIsStale(state, now)) return;
+  const aside = `${lockPath}.${process.pid}.${randomBytes(6).toString("hex")}.stale`;
+  try {
+    renameSync(lockPath, aside);
+  } catch {
+    return;
+  }
+  try {
+    const moved = lstatSync(aside);
+    if (moved.dev === state.stat.dev && moved.ino === state.stat.ino) {
+      unlinkSync(aside);
+      return;
+    }
+    // A fresh lock replaced the stale one between the check and the rename:
+    // restore it when the lock path is still free.
+    try {
+      linkSync(aside, lockPath);
+    } catch {
+      // Another hook already created a lock at the path.
+    }
+    unlinkSync(aside);
+  } catch {
+    // Best effort: another hook may have reclaimed or replaced the lock.
+  }
+}
+
 /** Synchronous directory lock shared by report publishers and retirement. */
 export function withDirectoryLock(dir, callback) {
   const lockPath = path.join(dir, LOCK_NAME);
   const deadline = Date.now() + LOCK_TIMEOUT_MS;
+  const identity = JSON.stringify({ pid: process.pid, host: HOSTNAME, started_at: Date.now() });
   for (;;) {
     let descriptor;
+    let inode;
     try {
       descriptor = openSync(lockPath, constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL, 0o600);
     } catch (error) {
       if (!isRecord(error) || error.code !== "EEXIST") throw error;
+      reclaimStaleLock(lockPath);
       if (Date.now() > deadline) throw new Error("integration directory lock timed out");
       sleepSync(1);
       continue;
+    }
+    try {
+      const stat = fstatSync(descriptor);
+      inode = { dev: stat.dev, ino: stat.ino };
+      // Record the holder so later hooks can reclaim this lock if we are killed.
+      writeFileSync(descriptor, identity);
+    } catch (error) {
+      try {
+        closeSync(descriptor);
+      } catch {
+        // Nothing to close.
+      }
+      try {
+        unlinkSync(lockPath);
+      } catch {
+        // Nothing to remove.
+      }
+      throw error;
     }
     try {
       return callback();
@@ -75,7 +191,9 @@ export function withDirectoryLock(dir, callback) {
         // Nothing to close.
       }
       try {
-        unlinkSync(lockPath);
+        const stat = lstatSync(lockPath);
+        // Remove only our own lock, never one that reclaimed and replaced it.
+        if (inode && stat.dev === inode.dev && stat.ino === inode.ino) unlinkSync(lockPath);
       } catch {
         // Nothing to remove.
       }

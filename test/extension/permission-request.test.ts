@@ -1,4 +1,4 @@
-import { spawn } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import {
   appendFileSync,
@@ -8,15 +8,18 @@ import {
   mkdtempSync,
   readFileSync,
   rmSync,
+  utimesSync,
   writeFileSync,
 } from "node:fs";
-import { tmpdir } from "node:os";
+import { hostname, tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterEach, describe, expect, it } from "vitest";
 import {
   FALLBACK_PROVIDER_VERSION,
   HEARTBEAT_MS,
+  LOCK_NAME,
+  LOCK_STALE_MS,
   PLUGIN_ID,
   REPLY_KEY,
   REPLY_NAME,
@@ -30,6 +33,7 @@ import {
   describePermissionSuggestion,
   integrationPaths,
   isCallStartedFor,
+  lockIsStale,
   ownsReport,
   parseProviderVersion,
   permissionDecision,
@@ -42,6 +46,7 @@ import {
   sessionIdLeaf,
   shouldPublishApproval,
   validateReply,
+  withDirectoryLock,
   writeReport,
 } from "../../claude-extension/scripts/report.mjs";
 
@@ -523,6 +528,73 @@ describe("report helpers", () => {
     expect(ownsReport(dir, { ...snapshot, prompt: { ...snapshot.prompt, id: "other" } })).toBe(false);
     expect(readPublishedReport(dir)).toEqual(snapshot);
   });
+
+  it("reclaims a stale directory lock left by a dead process", () => {
+    const dir = tempDir();
+    const lockPath = path.join(dir, LOCK_NAME);
+    const dead = spawnSync(process.execPath, ["-e", "process.stdout.write(String(process.pid))"], {
+      encoding: "utf8",
+    });
+    writeFileSync(
+      lockPath,
+      JSON.stringify({ pid: Number(dead.stdout), host: hostname(), started_at: Date.now() }),
+      { mode: 0o600 },
+    );
+    expect(lockIsStale(lockPath)).toBe(true);
+    let ran = false;
+    withDirectoryLock(dir, () => {
+      ran = true;
+    });
+    expect(ran).toBe(true);
+    expect(existsSync(lockPath)).toBe(false);
+  });
+
+  it("reclaims a lock whose holder cannot be checked only after the age deadline", () => {
+    const dir = tempDir();
+    const lockPath = path.join(dir, LOCK_NAME);
+    const foreign = JSON.stringify({ pid: 1, host: "another-host", started_at: Date.now() });
+    writeFileSync(lockPath, foreign, { mode: 0o600 });
+    expect(lockIsStale(lockPath)).toBe(false);
+    const old = new Date(Date.now() - LOCK_STALE_MS - 1_000);
+    utimesSync(lockPath, old, old);
+    expect(lockIsStale(lockPath)).toBe(true);
+    let ran = false;
+    withDirectoryLock(dir, () => {
+      ran = true;
+    });
+    expect(ran).toBe(true);
+    expect(existsSync(lockPath)).toBe(false);
+
+    // A lock file from an older version has no holder metadata; age decides.
+    writeFileSync(lockPath, "", { mode: 0o600 });
+    expect(lockIsStale(lockPath)).toBe(false);
+    utimesSync(lockPath, old, old);
+    withDirectoryLock(dir, () => {
+      ran = true;
+    });
+    expect(existsSync(lockPath)).toBe(false);
+  });
+
+  it(
+    "respects a directory lock held by a live process",
+    () => {
+      const dir = tempDir();
+      const lockPath = path.join(dir, LOCK_NAME);
+      const holder = JSON.stringify({ pid: process.pid, host: hostname(), started_at: Date.now() });
+      writeFileSync(lockPath, holder, { mode: 0o600 });
+      expect(lockIsStale(lockPath)).toBe(false);
+      let ran = false;
+      expect(() =>
+        withDirectoryLock(dir, () => {
+          ran = true;
+        }),
+      ).toThrow("integration directory lock timed out");
+      expect(ran).toBe(false);
+      expect(existsSync(lockPath)).toBe(true);
+      expect(readFileSync(lockPath, "utf8")).toBe(holder);
+    },
+    15_000,
+  );
 
   it("detects the transcript entry Claude writes when a permission is accepted", () => {
     const dir = tempDir();
