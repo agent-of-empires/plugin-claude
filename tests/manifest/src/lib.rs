@@ -2,8 +2,7 @@
 mod tests {
     use aoe_plugin_api::agent_integration::{
         AcpFailurePolicy, AgentHookFormat, AgentHookIdentityField, AgentHookStatus,
-        AgentKeyDeclaration, AgentTrustLocation, AgentTrustSandbox, AgentTrustValue,
-        AgentYoloDeclaration,
+        AgentTrustLocation, AgentTrustSandbox, AgentTrustValue, AgentYoloDeclaration,
     };
     use aoe_plugin_api::PluginManifest;
     use std::collections::BTreeSet;
@@ -132,18 +131,10 @@ mod tests {
             Some("/root/.claude")
         );
 
-        let reply = claude
-            .reply_fallback
-            .as_ref()
-            .expect("claude needs a reply_fallback table");
-        let literal = |value: &str| {
-            vec![AgentKeyDeclaration::Literal {
-                value: value.to_string(),
-            }]
-        };
-        assert_eq!(reply.allow, literal("1"));
-        assert_eq!(reply.allow_always, Some(literal("2")));
-        assert_eq!(reply.deny, literal("3"));
+        // Native replies are on: the companion extension publishes the prompt and answers its
+        // reply file. The host refuses a reply_fallback alongside enabled native replies.
+        assert!(claude.replies);
+        assert!(claude.reply_fallback.is_none());
 
         let trust = claude.trust.as_ref().expect("claude needs a trust table");
         assert_eq!(trust.file, ".claude.json");
@@ -193,6 +184,58 @@ mod tests {
         assert_eq!(hooks.events[0].identity_field, Some(SessionId));
         assert_eq!(hooks.events[3].identity_field, Some(SessionId));
         assert_eq!(hooks.events[1].waiting_tools, ["AskUserQuestion"]);
+    }
+
+    /// The plugin ships the Claude Code companion extension that publishes a pending permission
+    /// prompt and answers the host's reply file, under ~/.claude/skills as a Claude Code plugin.
+    #[test]
+    fn shipped_manifest_declares_claude_companion_extension() {
+        let manifest: PluginManifest = toml::from_str(MANIFEST).expect("manifest must parse");
+        let claude = manifest
+            .agent_integrations
+            .first()
+            .expect("the manifest must declare the claude agent integration");
+        let extension = claude
+            .extension
+            .as_ref()
+            .expect("claude needs a companion extension table");
+        assert_eq!(extension.config_dir, ".claude");
+        assert_eq!(extension.config_dir_env_var.as_deref(), Some("CLAUDE_CONFIG_DIR"));
+        let files: Vec<(&str, &str)> = extension
+            .files
+            .iter()
+            .map(|file| (file.source.as_str(), file.target.as_str()))
+            .collect();
+        assert_eq!(
+            files,
+            [
+                (
+                    "claude-extension/.claude-plugin/plugin.json",
+                    "skills/agent-of-empires-claude/.claude-plugin/plugin.json"
+                ),
+                (
+                    "claude-extension/hooks/hooks.json",
+                    "skills/agent-of-empires-claude/hooks/hooks.json"
+                ),
+                (
+                    "claude-extension/scripts/report.mjs",
+                    "skills/agent-of-empires-claude/scripts/report.mjs"
+                ),
+                (
+                    "claude-extension/scripts/permission-request.mjs",
+                    "skills/agent-of-empires-claude/scripts/permission-request.mjs"
+                ),
+                (
+                    "claude-extension/scripts/retire-report.mjs",
+                    "skills/agent-of-empires-claude/scripts/retire-report.mjs"
+                ),
+            ]
+        );
+        // Every source the extension declares ships in the plugin tree.
+        for file in &extension.files {
+            let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..").join(&file.source);
+            assert!(path.is_file(), "missing extension source {}", file.source);
+        }
     }
 
     /// The plugin declares pane detection: native_or_pane with a bounded flat rule list.
@@ -318,7 +361,13 @@ mod tests {
         // Declared by the plugin only: the ACP takeover, the client profile, the pane detection
         // rules (core keeps them in detect/claude.toml, not in the agent fallback) and the
         // provider version range (the fallback has none).
-        const PLUGIN_ONLY: &[&str] = &["acp", "profile", "detection", "provider_versions"];
+        const PLUGIN_ONLY: &[&str] = &[
+            "acp",
+            "profile",
+            "detection",
+            "provider_versions",
+            "extension",
+        ];
         // Declared by the fallback only: the plugin does not declare them yet
         // (resume, sandbox mounts; tracked in #3 and #4). Drop an entry when it lands.
         const FALLBACK_ONLY: &[&str] = &[
@@ -326,6 +375,7 @@ mod tests {
             "launch.managed_argv",
             "sandbox_mounts",
             "store",
+            "reply_fallback",
         ];
         let entry = |text: &str| -> toml::Table {
             let manifest: PluginManifest = toml::from_str(text).expect("manifest must parse");
@@ -337,6 +387,10 @@ mod tests {
         };
         let mut plugin = entry(MANIFEST);
         let mut fallback = entry(&pinned_fallback());
+        // Bool fields serialize in both entries: the plugin enables native replies while the
+        // pinned fallback still leaves them off.
+        assert_eq!(plugin.remove("replies"), Some(toml::Value::Boolean(true)));
+        assert_eq!(fallback.remove("replies"), Some(toml::Value::Boolean(false)));
         for path in PLUGIN_ONLY {
             assert!(
                 remove_path(&mut plugin, path),

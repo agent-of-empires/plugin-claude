@@ -51,7 +51,7 @@ command = ["node", "scripts/write-aoe-wrapper.mjs"]
 platforms = ["linux", "macos"]
 
 # Claude tool claim: this entry declares the bundled `claude` terminal tool's launch,
-# reply fallback, hook and trust data (copied from core's offline fallback,
+# hook, trust and companion extension data (copied from core's offline fallback,
 # assets/agents/claude.toml; sandbox mounts, resume, capture and fork are NOT
 # declared here; pane detection is a 12-rule approximation, see the detection table), and an `acp` table that replaces its built-in ACP agents (`acp.id` must equal the tool
 # name). The adapter, its env and its compat checks stay with the host's bundled
@@ -70,9 +70,24 @@ platforms = ["linux", "macos"]
 tool = "claude"
 display_name = "Claude Code"
 command = "claude"
-# Required with session.integration. The plugin writes no provider report, so this range only
-# says which reported Claude versions would be accepted; pane rules decide status today.
+# Required with session.integration. The companion extension reports Claude's own version
+# (`claude --version`) and the host refuses to consume a report whose version is outside this
+# range, leaving the session on pane rules.
 provider_versions = [">=1.0.0"]
+# The companion extension publishes the pending permission prompt in its integration report so
+# the host can show and answer it from the TUI or the Web dashboard, like any reply-enabled
+# provider. The report carries the full operation as JSON and the destination and scope of every
+# allow-always grant (or omits allow-always when a grant cannot be stated); a prompt too large for
+# the 64 KiB report is left to Claude's own dialog. Its PermissionRequest hook refreshes the
+# report while the prompt waits and answers the reply file in-process. The hook also stops and
+# removes its report when the user answers in Claude's terminal dialog; lifecycle hooks retire
+# a report if the hook cannot observe that answer, and an owner check stops concurrent hooks
+# fighting over the single report file. After the hook's 1800 second timeout Claude stops it and
+# the AoE prompt disappears while Claude's own terminal dialog stays open. `reply_fallback` is
+# refused with native replies enabled, so the built-in 1/2/3 keystrokes are gone; with
+# replies = true, skipping the companion extension loses the 1/2/3 approval keys in AoE for
+# Claude, and a prompt no extension publishes keeps Claude's own dialog.
+replies = true
 
 [agent_integrations.launch]
 oneshot_flag = "-p"
@@ -91,11 +106,6 @@ flag = "--dangerously-skip-permissions"
 [agent_integrations.launch.container_env]
 CLAUDE_CONFIG_DIR = "/root/.claude"
 
-[agent_integrations.reply_fallback]
-allow = [{ kind = "literal", value = "1" }]
-allow_always = [{ kind = "literal", value = "2" }]
-deny = [{ kind = "literal", value = "3" }]
-
 [agent_integrations.trust]
 file = ".claude.json"
 location = "config_dir_or_home"
@@ -103,6 +113,38 @@ config_dir_env_var = "CLAUDE_CONFIG_DIR"
 pointer = "/projects/{path}/hasTrustDialogAccepted"
 value = true
 sandbox = "always"
+
+# The companion extension is a Claude Code plugin under ~/.claude/skills/<name>/. Claude Code's
+# skills-directory plugin loader auto-loads it without a marketplace or a separate register step
+# (claude plugin list shows <name>@skills-dir as loaded, and claude plugin details lists its
+# PermissionRequest hook; checked on 2.1.358). Its PermissionRequest hook writes the integration
+# report and answers the reply file, and its lifecycle hooks retire a report answered in Claude's
+# own terminal dialog. The extension is offered once per Claude config directory; without it,
+# nothing publishes a prompt, the terminal dialog stays as it was, and with replies = true the
+# 1/2/3 approval keys are unavailable in AoE for Claude.
+[agent_integrations.extension]
+config_dir = ".claude"
+config_dir_env_var = "CLAUDE_CONFIG_DIR"
+
+[[agent_integrations.extension.files]]
+source = "claude-extension/.claude-plugin/plugin.json"
+target = "skills/agent-of-empires-claude/.claude-plugin/plugin.json"
+
+[[agent_integrations.extension.files]]
+source = "claude-extension/hooks/hooks.json"
+target = "skills/agent-of-empires-claude/hooks/hooks.json"
+
+[[agent_integrations.extension.files]]
+source = "claude-extension/scripts/report.mjs"
+target = "skills/agent-of-empires-claude/scripts/report.mjs"
+
+[[agent_integrations.extension.files]]
+source = "claude-extension/scripts/permission-request.mjs"
+target = "skills/agent-of-empires-claude/scripts/permission-request.mjs"
+
+[[agent_integrations.extension.files]]
+source = "claude-extension/scripts/retire-report.mjs"
+target = "skills/agent-of-empires-claude/scripts/retire-report.mjs"
 
 [agent_integrations.hooks]
 settings_rel_path = ".claude/settings.json"
