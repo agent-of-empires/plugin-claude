@@ -42,6 +42,9 @@ done.catch((err) => {
 const id = proxy.leases.acquire({ sessionId: "s1", kind: "busy", ttlMs: 60_000 }); // renewed at ttl/2
 proxy.leases.release(id);
 process.exitCode = await done; // the adapter's exit status, after output is flushed
+// A write the worker never reads stays pending after run() settles, and would
+// keep the process alive.
+process.exit();
 ```
 
 - The SDK adds `v`, `key` (`<process-random>:<counter>`) and `after_adapter_sequence` (the adapter `session/update` count so far). Emissions must not set `v`, `key` or `after_adapter_sequence`.
