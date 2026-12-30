@@ -47,6 +47,7 @@ import {
   shouldPublishApproval,
   validateReply,
   withDirectoryLock,
+  writeOwnedReport,
   writeReport,
 } from "../../claude-extension/scripts/report.mjs";
 
@@ -529,6 +530,34 @@ describe("report helpers", () => {
     expect(readPublishedReport(dir)).toEqual(snapshot);
   });
 
+  it("checks ownership inside the lock for heartbeat writes", () => {
+    const root = tempDir();
+    const dir = path.join(root, "inst-1");
+    mkdirSync(dir, { mode: 0o700 });
+    chmodSync(dir, 0o700);
+    const first = buildSnapshot({
+      instanceId: "inst-1",
+      providerVersion: "2.1.337",
+      providerSessionId: SESSION_ID,
+      writerPid: 41,
+      prompt: { kind: "approval", id: "perm-first", title: "Allow Bash", allow_always: false },
+    });
+    const newer = buildSnapshot({
+      instanceId: "inst-1",
+      providerVersion: "2.1.337",
+      providerSessionId: SESSION_ID,
+      writerPid: 42,
+      prompt: { kind: "approval", id: "perm-newer", title: "Allow Bash", allow_always: false },
+    });
+    const options = { sandboxed: false, uid: process.getuid?.() ?? 0 };
+    writeReport(dir, newer, options);
+    expect(writeOwnedReport(dir, first, options)).toBe(false);
+    expect(readPublishedReport(dir)).toEqual(newer);
+    rmSync(reportPath(dir));
+    expect(writeOwnedReport(dir, first, options)).toBe(false);
+    expect(existsSync(reportPath(dir))).toBe(false);
+  });
+
   it("reclaims a stale directory lock left by a dead process", () => {
     const dir = tempDir();
     const lockPath = path.join(dir, LOCK_NAME);
@@ -548,6 +577,29 @@ describe("report helpers", () => {
     expect(ran).toBe(true);
     expect(existsSync(lockPath)).toBe(false);
   });
+
+  it("allows only one hook at a time to reclaim a stale lock", () => {
+    const dir = tempDir();
+    const lockPath = path.join(dir, LOCK_NAME);
+    const reclaimPath = `${lockPath}.reclaim`;
+    const dead = spawnSync(process.execPath, ["-e", "process.stdout.write(String(process.pid))"], {
+      encoding: "utf8",
+    });
+    const stale = JSON.stringify({ pid: Number(dead.stdout), host: hostname(), started_at: Date.now() });
+    writeFileSync(lockPath, stale, { mode: 0o600 });
+    const holder = JSON.stringify({ pid: process.pid, host: hostname(), started_at: Date.now() });
+    writeFileSync(reclaimPath, holder, { mode: 0o600 });
+    expect(() => withDirectoryLock(dir, () => {})).toThrow("integration directory lock timed out");
+    expect(existsSync(lockPath)).toBe(true);
+    expect(readFileSync(lockPath, "utf8")).toBe(stale);
+    rmSync(reclaimPath);
+    let ran = false;
+    withDirectoryLock(dir, () => {
+      ran = true;
+    });
+    expect(ran).toBe(true);
+    expect(existsSync(lockPath)).toBe(false);
+  }, 15_000);
 
   it("reclaims a lock whose holder cannot be checked only after the age deadline", () => {
     const dir = tempDir();
@@ -714,6 +766,24 @@ describe("PermissionRequest hook process", () => {
     expect(existsSync(replyPath(dir))).toBe(false);
   });
 
+  it("still writes the decision when cleanup cannot take the lock", async () => {
+    const { dir, env } = setupEnv();
+    const hook = runHook(baseInput, env);
+    await waitFor(() => existsSync(reportPath(dir)));
+    const report = JSON.parse(readFileSync(reportPath(dir), "utf8")) as ReportShape;
+    writeFileSync(
+      path.join(dir, LOCK_NAME),
+      JSON.stringify({ pid: process.pid, host: hostname(), started_at: Date.now() }),
+      { mode: 0o600 },
+    );
+    writeFileSync(replyPath(dir), JSON.stringify(validReply(report, "allow")), { mode: 0o600 });
+    chmodSync(replyPath(dir), 0o600);
+    const result = await hook.done;
+    expect(result.code, result.stderr).toBe(0);
+    expect(JSON.parse(result.stdout).hookSpecificOutput.decision.behavior).toBe("allow");
+    expect(existsSync(replyPath(dir))).toBe(false);
+  }, 15_000);
+
   it("answers allow_always with the permission suggestions and deny with a reason", async () => {
     for (const choice of ["allow_always", "deny"] as const) {
       const { dir, env } = setupEnv();
@@ -781,10 +851,11 @@ describe("PermissionRequest hook process", () => {
     expect(existsSync(reportPath(dir))).toBe(false);
   });
 
-  it("retires a matching report from lifecycle hooks and leaves other prompts alone", async () => {
+  it("preserves a pending report when an earlier call has the same tool and input", async () => {
     const { dir, env } = setupEnv();
     const hook = runHook(baseInput, env);
     await waitFor(() => existsSync(reportPath(dir)));
+    const report = JSON.parse(readFileSync(reportPath(dir), "utf8")) as ReportShape;
 
     const mismatch = await runRetire(
       { ...baseInput, hook_event_name: "PostToolUse", tool_name: "Bash", tool_input: { command: "touch other" } },
@@ -800,15 +871,21 @@ describe("PermissionRequest hook process", () => {
     expect(foreignSession.code).toBe(0);
     expect(existsSync(reportPath(dir))).toBe(true);
 
-    const matching = await runRetire(
-      { ...baseInput, hook_event_name: "PostToolUse" },
-      env,
-    ).done;
-    expect(matching.code, matching.stderr).toBe(0);
-    expect(existsSync(reportPath(dir))).toBe(false);
+    for (const event of ["PostToolUse", "PostToolUseFailure"] as const) {
+      const matching = await runRetire(
+        { ...baseInput, hook_event_name: event, tool_use_id: "toolu_earlier" },
+        env,
+      ).done;
+      expect(matching.code, matching.stderr).toBe(0);
+      expect(existsSync(reportPath(dir)), event).toBe(true);
+    }
+
+    writeFileSync(replyPath(dir), JSON.stringify(validReply(report, "allow")), { mode: 0o600 });
+    chmodSync(replyPath(dir), 0o600);
     const result = await hook.done;
     expect(result.code, result.stderr).toBe(0);
-    expect(result.stdout).toBe("");
+    expect(JSON.parse(result.stdout).hookSpecificOutput.decision.behavior).toBe("allow");
+    expect(existsSync(reportPath(dir))).toBe(false);
   });
 
   it("retires the report on stop or a new prompt", async () => {
@@ -853,10 +930,12 @@ describe("PermissionRequest hook process", () => {
     const transcript = path.join(dir, "transcript.jsonl");
     writeFileSync(transcript, "");
     // A slow `claude --version` gives time for the terminal answer to arrive
-    // while the version lookup blocks the hook setup.
+    // while the version lookup blocks the hook setup. The fake claude creates
+    // a marker after the hook has recorded the transcript position.
+    const marker = path.join(dir, "claude-started");
     writeFileSync(
       path.join(bin, "claude"),
-      `#!/bin/sh\nsleep 0.6\necho "2.1.337 (Claude Code)"\n`,
+      `#!/bin/sh\ntouch '${marker}'\nsleep 0.6\necho "2.1.337 (Claude Code)"\n`,
     );
     chmodSync(path.join(bin, "claude"), 0o755);
     const input = {
@@ -866,7 +945,7 @@ describe("PermissionRequest hook process", () => {
       permission_suggestions: [],
     };
     const hook = runHook(input, env);
-    await new Promise((resolve) => setTimeout(resolve, 200));
+    await waitFor(() => existsSync(marker));
     appendFileSync(
       transcript,
       `${JSON.stringify({ type: "call-started", name: "Bash", input: input.tool_input })}\n`,

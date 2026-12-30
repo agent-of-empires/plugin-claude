@@ -8,7 +8,6 @@
 import { readFileSync } from "node:fs";
 import {
   SESSION_SOURCE_ENV,
-  approvalTitleMatches,
   ensureIntegrationDirectory,
   integrationPaths,
   isRecord,
@@ -61,21 +60,16 @@ function main() {
   // Hold the directory lock across validation and removal so a concurrent
   // publisher cannot replace the report between reading it and unlinking it:
   // retirement of a finished request can never remove a newer prompt's report.
+  // PermissionRequest input has no tool_use_id, so a completed call with the
+  // same tool and input cannot be told apart from an earlier call with the same
+  // input. Preserve the report on PostToolUse/PostToolUseFailure instead of
+  // retiring a possibly pending prompt; its own hook still watches the
+  // transcript for a terminal answer.
+  if (event === "PostToolUse" || event === "PostToolUseFailure") return;
   try {
     withDirectoryLock(paths.dir, () => {
       const report = readPublishedReport(paths.dir);
       if (!report || report.provider_session_id !== sessionId) return;
-      if (event === "PostToolUse" || event === "PostToolUseFailure") {
-        const prompt = isRecord(report.prompt) ? report.prompt : undefined;
-        if (
-          !prompt ||
-          typeof input.tool_name !== "string" ||
-          typeof prompt.title !== "string" ||
-          !approvalTitleMatches(prompt.title, input.tool_name, input.tool_input)
-        ) {
-          return;
-        }
-      }
       removeReport(paths.dir);
     });
   } catch {

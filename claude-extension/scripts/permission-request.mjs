@@ -26,6 +26,7 @@ import {
   sessionBindingAllows,
   sessionIdLeaf,
   shouldPublishApproval,
+  writeOwnedReport,
   writeReport,
 } from "./report.mjs";
 
@@ -87,7 +88,11 @@ async function main() {
   const cleanup = () => {
     if (finished) return;
     finished = true;
-    removeOwnedReport(paths.dir, snapshot);
+    try {
+      removeOwnedReport(paths.dir, snapshot);
+    } catch {
+      // A lock timeout must not discard a decision or leave the hook stuck.
+    }
   };
   for (const signal of ["SIGTERM", "SIGINT", "SIGHUP"]) {
     process.on(signal, () => {
@@ -134,7 +139,10 @@ async function main() {
     }
     if (Date.now() - lastWrite >= HEARTBEAT_MS) {
       try {
-        writeReport(paths.dir, snapshot, { sandboxed: paths.sandboxed, uid });
+        if (!writeOwnedReport(paths.dir, snapshot, { sandboxed: paths.sandboxed, uid })) {
+          finished = true;
+          return;
+        }
         lastWrite = Date.now();
       } catch {
         cleanup();

@@ -165,9 +165,11 @@ an AoE instance, or for a conversation the session-id sidecar names differently.
 A Yes in Claude's own terminal dialog does not terminate Claude's `PermissionRequest`
 hook, so the hook also watches the session transcript for the `call-started` entry Claude
 writes when the permission is accepted, and stops and removes its report immediately
-(including for a long-running command). Lifecycle hooks (`UserPromptSubmit`, `PostToolUse`,
-`PostToolUseFailure`, `Stop`, `StopFailure`, `Interrupt`, `SessionEnd`) run
-`scripts/retire-report.mjs` to retire a matching report as a fallback. If another live
+(including for a long-running command). Lifecycle hooks (`UserPromptSubmit`, `Stop`,
+`StopFailure`, `Interrupt`, `SessionEnd`) run `scripts/retire-report.mjs` to retire the
+session's report as a fallback; `PostToolUse` and `PostToolUseFailure` preserve the report
+because an earlier call with the same tool and input cannot be told apart from a pending
+prompt. If another live
 prompt replaces the report, the previous hook notices it no longer owns the file and exits
 without touching the new one. The `PermissionRequest` hook has a 1800 second timeout: when
 it expires Claude stops the hook and the AoE prompt disappears while Claude's own terminal

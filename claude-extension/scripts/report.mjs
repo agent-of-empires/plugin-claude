@@ -45,6 +45,8 @@ export const LOCK_NAME = ".integration.lock";
 export const LOCK_TIMEOUT_MS = 5_000;
 /** A lock older than this is stale even when its holder cannot be checked. */
 export const LOCK_STALE_MS = 30_000;
+/** A reclaim lock is held briefly, so an abandoned one is stale sooner. */
+const RECLAIM_LOCK_STALE_MS = LOCK_TIMEOUT_MS * 2;
 const HOSTNAME = hostname();
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 const CANONICAL_LAUNCH = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
@@ -93,7 +95,7 @@ function readLockHolder(lockPath) {
 /// A lock is stale when its recorded holder on this host is dead, or when it is
 /// older than the age deadline (another host, unknown content, or a hung
 /// holder). A live holder on this host is protected until the age deadline.
-function lockStateIsStale(state, now) {
+function lockStateIsStale(state, now, staleMs = LOCK_STALE_MS) {
   const age = now - state.stat.mtimeMs;
   const holder = state.holder;
   if (
@@ -106,7 +108,7 @@ function lockStateIsStale(state, now) {
   ) {
     if (!lockHolderAlive(holder.pid)) return true;
   }
-  return age > LOCK_STALE_MS;
+  return age > staleMs;
 }
 
 export function lockIsStale(lockPath, now = Date.now()) {
@@ -114,36 +116,87 @@ export function lockIsStale(lockPath, now = Date.now()) {
   return state ? lockStateIsStale(state, now) : false;
 }
 
-/// Removes a stale lock without deleting a fresh lock that replaced it. The
-/// lock is first renamed aside, so only the file with the checked identity is
-/// removed; a newer file is put back.
+/// Removes a stale lock. A separate exclusive reclaim lock makes only one hook
+/// at a time check and remove a stale lock, so a reclaimer cannot rename a live
+/// lock that replaced the stale one. The rename aside still checks the inode in
+/// case the stale holder woke, released its lock, and a fresh lock appeared.
 function reclaimStaleLock(lockPath) {
-  const state = readLockHolder(lockPath);
-  if (!state) return;
-  const now = Date.now();
-  if (!lockStateIsStale(state, now)) return;
-  const aside = `${lockPath}.${process.pid}.${randomBytes(6).toString("hex")}.stale`;
+  const reclaimPath = `${lockPath}.reclaim`;
+  let descriptor;
+  let reclaimInode;
   try {
-    renameSync(lockPath, aside);
-  } catch {
+    descriptor = openSync(
+      reclaimPath,
+      constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL | constants.O_NOFOLLOW,
+      0o600,
+    );
+  } catch (error) {
+    if (!isRecord(error) || error.code !== "EEXIST") return;
+    // Clear a reclaim lock left by a dead process or an old one.
+    const state = readLockHolder(reclaimPath);
+    if (state && lockStateIsStale(state, Date.now(), RECLAIM_LOCK_STALE_MS)) {
+      try {
+        unlinkSync(reclaimPath);
+      } catch {
+        // Another hook cleared it first.
+      }
+    }
     return;
   }
   try {
-    const moved = lstatSync(aside);
-    if (moved.dev === state.stat.dev && moved.ino === state.stat.ino) {
-      unlinkSync(aside);
+    try {
+      const stat = fstatSync(descriptor);
+      reclaimInode = { dev: stat.dev, ino: stat.ino };
+      writeFileSync(
+        descriptor,
+        JSON.stringify({ pid: process.pid, host: HOSTNAME, started_at: Date.now() }),
+      );
+    } catch {
+      // Best effort: the inode guard still removes only our own reclaim lock.
+    }
+    const state = readLockHolder(lockPath);
+    if (!state) return;
+    if (!lockStateIsStale(state, Date.now())) return;
+    const aside = `${lockPath}.${process.pid}.${randomBytes(6).toString("hex")}.stale`;
+    try {
+      renameSync(lockPath, aside);
+    } catch {
       return;
     }
-    // A fresh lock replaced the stale one between the check and the rename:
-    // restore it when the lock path is still free.
     try {
-      linkSync(aside, lockPath);
+      const moved = lstatSync(aside);
+      if (moved.dev === state.stat.dev && moved.ino === state.stat.ino) {
+        unlinkSync(aside);
+        return;
+      }
+      // The stale holder woke before the rename: restore the fresh lock when
+      // the lock path is still free.
+      try {
+        linkSync(aside, lockPath);
+      } catch {
+        // Another hook already created a lock at the path.
+      }
+      unlinkSync(aside);
     } catch {
-      // Another hook already created a lock at the path.
+      // Best effort: another hook may have reclaimed or replaced the lock.
     }
-    unlinkSync(aside);
-  } catch {
-    // Best effort: another hook may have reclaimed or replaced the lock.
+  } finally {
+    try {
+      closeSync(descriptor);
+    } catch {
+      // Nothing to close.
+    }
+    try {
+      const stat = lstatSync(reclaimPath);
+      if (
+        !reclaimInode ||
+        (stat.dev === reclaimInode.dev && stat.ino === reclaimInode.ino)
+      ) {
+        unlinkSync(reclaimPath);
+      }
+    } catch {
+      // Nothing to remove.
+    }
   }
 }
 
@@ -486,46 +539,67 @@ export function readReply(dir, uid, snapshot, sandboxed) {
   }
 }
 
-export function writeReport(dir, snapshot, { sandboxed, uid }) {
+function encodeReport(dir, snapshot, { sandboxed, uid }) {
   const bytes = Buffer.from(JSON.stringify(snapshot), "utf8");
   if (bytes.length > MAX_REPORT_BYTES) throw new Error("integration report exceeds size limit");
   if (!ensureIntegrationDirectory({ root: path.dirname(dir), dir, sandboxed }, uid)) {
     throw new Error("integration directory is not private");
   }
-  const mode = sandboxed ? 0o644 : 0o600;
-  const target = path.join(dir, SNAPSHOT_NAME);
+  return {
+    bytes,
+    mode: sandboxed ? 0o644 : 0o600,
+    target: path.join(dir, SNAPSHOT_NAME),
+  };
+}
+
+function writeEncodedReport(dir, { bytes, mode, target }) {
+  const temporary = path.join(dir, `.${SNAPSHOT_NAME}.${process.pid}.${randomBytes(8).toString("hex")}.tmp`);
+  let descriptor;
+  try {
+    descriptor = openSync(
+      temporary,
+      constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL | constants.O_NOFOLLOW,
+      mode,
+    );
+    fchmodSync(descriptor, mode);
+    writeFileSync(descriptor, bytes);
+    fsyncSync(descriptor);
+    closeSync(descriptor);
+    descriptor = undefined;
+    renameSync(temporary, target);
+  } catch (error) {
+    if (descriptor !== undefined) {
+      try {
+        closeSync(descriptor);
+      } catch {
+        // Nothing to close.
+      }
+    }
+    try {
+      unlinkSync(temporary);
+    } catch {
+      // Nothing to remove.
+    }
+    throw error;
+  }
+}
+
+export function writeReport(dir, snapshot, options) {
+  const encoded = encodeReport(dir, snapshot, options);
   // Hold the directory lock so a lifecycle hook cannot retire a report that
   // is being replaced by this publish or heartbeat rewrite.
+  return withDirectoryLock(dir, () => writeEncodedReport(dir, encoded));
+}
+
+/// Heartbeat write for an existing owner. Ownership is re-checked inside the
+/// lock so a stale heartbeat cannot overwrite a newer prompt or restore a
+/// report that was retired. Returns false when ownership was lost.
+export function writeOwnedReport(dir, snapshot, options) {
+  const encoded = encodeReport(dir, snapshot, options);
   return withDirectoryLock(dir, () => {
-    const temporary = path.join(dir, `.${SNAPSHOT_NAME}.${process.pid}.${randomBytes(8).toString("hex")}.tmp`);
-    let descriptor;
-    try {
-      descriptor = openSync(
-        temporary,
-        constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL | constants.O_NOFOLLOW,
-        mode,
-      );
-      fchmodSync(descriptor, mode);
-      writeFileSync(descriptor, bytes);
-      fsyncSync(descriptor);
-      closeSync(descriptor);
-      descriptor = undefined;
-      renameSync(temporary, target);
-    } catch (error) {
-      if (descriptor !== undefined) {
-        try {
-          closeSync(descriptor);
-        } catch {
-          // Nothing to close.
-        }
-      }
-      try {
-        unlinkSync(temporary);
-      } catch {
-        // Nothing to remove.
-      }
-      throw error;
-    }
+    if (!ownsReport(dir, snapshot)) return false;
+    writeEncodedReport(dir, encoded);
+    return true;
   });
 }
 
