@@ -5,32 +5,36 @@ Releases use release-please. No PAT and no secret: `GITHUB_TOKEN` does everythin
 ## One-time prerequisite
 
 Repo owner: Settings, Actions, General, Workflow permissions. Tick "Allow GitHub
-Actions to create and approve pull requests"; without it release-please cannot
-open its release PR. The workflow grants its own `contents` and `pull-requests`
-write, but "Read and write permissions" is also recommended (plugin-omp has both).
+Actions to create and approve pull requests"; without it Release Please cannot
+open a release PR. The preparation job specifies its own token permissions.
 
 ## Flow
 
-1. Every push to `main` refreshes one `chore(release): X.Y.Z` PR. It bumps
-   `package.json` and `aoe-plugin.toml` and writes `CHANGELOG.md`.
-2. GitHub creates `pull_request` workflow runs for the release PR in an
-   approval-required state. A maintainer with write access must select
-   **Approve workflows to run** in the merge box so the required checks
-   (`Lint, type-check, test` and `Validate manifest`) run, then get code-owner
-   review and merge.
-3. Merging creates the `vX.Y.Z` tag and the GitHub Release.
-   `release-please.yml` then calls `release.yml` in the same run. It re-runs the
-   checks, refuses a tag that disagrees with `package.json` or `aoe-plugin.toml`,
-   and attaches `claude-vX.Y.Z.tar.gz` (`git archive`) and its `.sha256`.
+Release Please opens a PR with the next version and changelog. If GitHub
+requests approval to run the bot's checks, select **Approve workflows to run**
+on the latest commit. Review the release PR and merge after CI passes.
 
-## Bootstrap
+Before using this workflow, enable a tag ruleset that covers stable release
+tags and blocks updates and deletions without bypass, while allowing Release
+Please to create tags. The publisher cannot lock a tag during publication.
 
-The manifest `.release-please-manifest.json` names `0.1.0`, but no `v0.1.0` tag
-exists yet. Create it once, before the first release PR is merged:
+A retry leaves invalid or unexpected draft assets untouched. Ask a maintainer
+to inspect the draft if publication stops for this reason or if workflow files
+changed on `main` after the tagged commit. A retry of an older version does not
+replace a newer stable release as Latest. If a newer run supersedes a pending
+publisher, retry the unpublished draft from `main`.
 
-```bash
-gh workflow run release.yml -f tag=v0.1.0
-```
+The merge tags the release commit and creates a draft. GitHub Actions checks
+that exact commit and uploads the source archive and SHA-256 before making
+it public. Retry an unpublished draft with
+`gh workflow run release.yml --ref main -f tag=vX.Y.Z`. Do not move release tags
+or use this workflow to change an already published release.
+
+If Release Please fails before creating a draft, fix the failure and rerun
+**Release Please** from `main` (`gh workflow run release-please.yml --ref main`).
+Use `release.yml` only after a draft exists. If a tag exists but the draft
+cannot be recovered, leave the tag unchanged and ask a maintainer to recover
+the draft for that exact commit.
 
 ## Publishing to the featured index
 
