@@ -258,7 +258,7 @@ regex = '(?i)\b[1-9]\d*\s+(?:monitors?|MCP tasks?)\s+still running'
 # core's bundled Claude profile as a whole (fields left out take core's generic defaults, not
 # Claude's), so every presentation field of core's CLAUDE profile (src/acp/agent_profiles.rs)
 # is copied here. The sign-in steps and the native-binary startup hints are copied verbatim.
-# Execution fields and tool_presentations are left out: empty keeps core's values.
+# Execution fields are left out: empty keeps core's values.
 [agent_integrations.profile]
 parent_meta_namespaces = ["claudeCode"]
 supports_exit_plan_mode = true
@@ -275,6 +275,70 @@ use_agent_wording = false
 [agent_integrations.profile.special_titles]
 skill_names = ["skill", "claude-skill"]
 workflow_names = ["Workflow"]
+
+# Card headers by exact tool title (API 74). A non-empty table replaces core's Claude table as a
+# whole, so core 1.31.0's entries are copied here next to `advisor`. Keep them in sync.
+[agent_integrations.profile.tool_presentations.advisor]
+icon = "sparkles"
+label = "Advisor"
+
+[agent_integrations.profile.tool_presentations.ScheduleWakeup]
+icon = "clock"
+label = "scheduled wakeup"
+primary_templates = ["in {delaySeconds:duration}: {reason}", "in {delaySeconds:duration}"]
+primary_args = ["reason"]
+fallback_primary = "scheduled"
+omit_args = ["prompt"]
+
+[agent_integrations.profile.tool_presentations.CronCreate]
+icon = "calendar-plus"
+label = "cron schedule created"
+primary_templates = ["{schedule}: {reason}", "{cron}: {reason}"]
+primary_args = ["schedule", "cron", "expression"]
+fallback_primary = "schedule created"
+
+[agent_integrations.profile.tool_presentations.CronList]
+icon = "calendar"
+label = "cron schedules"
+fallback_primary = "list active schedules"
+
+[agent_integrations.profile.tool_presentations.CronDelete]
+icon = "calendar-x"
+label = "cron schedule deleted"
+primary_args = ["id", "name"]
+fallback_primary = "deleted"
+
+[agent_integrations.profile.tool_presentations.ToolSearch]
+icon = "search"
+label = "tool search"
+primary_args = ["query"]
+fallback_primary = "search tools"
+
+[agent_integrations.profile.tool_presentations.Monitor]
+icon = "activity"
+label = "monitor"
+primary_args = ["description"]
+fallback_primary = "background watch"
+chip_templates = ["{persistent:flag}", "{timeout_ms:duration_ms}"]
+
+[agent_integrations.profile.tool_presentations.TaskStop]
+icon = "square"
+label = "task stop"
+primary_args = ["task_id", "shell_id"]
+fallback_primary = "stop task"
+
+[agent_integrations.profile.tool_presentations.SendMessage]
+icon = "send"
+label = "send message"
+primary_templates = ["{to}: {summary}", "agent: {summary}"]
+primary_args = ["to"]
+fallback_primary = "agent"
+
+[agent_integrations.profile.tool_presentations.TodoWrite]
+role = "todo_list"
+
+[agent_integrations.profile.tool_presentations.Workflow]
+role = "workflow"
 
 # Claude Code 2.1.335 to 2.1.337's wording.
 [agent_integrations.profile.free_text_options]

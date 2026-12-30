@@ -57,7 +57,7 @@ describe("handles", () => {
       frame({ sessionUpdate: "usage_update", used: 1, size: 2, _meta: { "_claude/rateLimit": { status: "rejected", resetsAt: 4_102_444_800 } } }),
     ].flatMap((f) => [...interpret(f), ...rateLimit(f), ...toolCalls(f)]);
     emitted.push(...createTurnError()({ sessionId: SESSION, error: { code: -32603, message: "limit", data: { errorKind: "rate_limit" } } }));
-    expect(emitted).toHaveLength(9);
+    expect(emitted).toHaveLength(10);
     const seen = new Set(emitted.flatMap(claimed));
     for (const key of seen) {
       expect(HANDLES, `emitted ${key} is not claimed`).toContain(key);

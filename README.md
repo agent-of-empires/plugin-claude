@@ -125,6 +125,9 @@ the native-binary startup error hints and `use_agent_wording = false`. A declare
 replaces core's bundled Claude profile as a whole, so every presentation field of core's
 `CLAUDE` profile (`src/acp/agent_profiles.rs`) is copied into it. Keep them in sync.
 
+`tool_presentations` declares the tool card headers. It replaces core's header table as a
+whole, so it holds core's entries and `advisor`.
+
 ## Terminal tool claim
 
 The manifest claims the bundled `claude` terminal tool and declares its launch,
