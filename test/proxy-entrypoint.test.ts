@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
-import { HANDLES } from "../src/interpreters";
+import { DEFAULT_HANDLES, HANDLES } from "../src/interpreters";
 
 // The test timeout must exceed run()'s 15000 ms deadline, or vitest fails a stalled test
 // before the deadline can kill the child process group.
@@ -157,11 +157,11 @@ describe("claude-proxy", () => {
       plugin_id: "agent-of-empires.claude",
       protocol_version: 2,
       primitive_schema_version: 4,
-      handles: [],
+      handles: [...DEFAULT_HANDLES],
     });
   });
 
-  it("claims the interpreters' primitives only while they run", async () => {
+  it("claims every interpreter's primitives with the flag", async () => {
     const env = { ...process.env, AOE_CLAUDE_INTERPRETERS: "1", CLAUDE_CONFIG_DIR: mkdtempSync(join(dir, "store-")) };
     const out = await run(process.execPath, [PROXY, process.execPath, ACP_ADAPTER, "acp"], { env, input: [JSON.stringify(initialize)] });
     expect(JSON.parse(lines(out.stdout)[0]).result._meta.aoe.proxy.handles).toEqual([...HANDLES]);
@@ -280,7 +280,7 @@ describe("claude-proxy", () => {
     /** An empty Claude store, so a launched task finds no transcript. */
     const envFor = (extra: NodeJS.ProcessEnv = {}) => ({ ...process.env, AOE_CLAUDE_INTERPRETERS: undefined, CLAUDE_CONFIG_DIR: mkdtempSync(join(dir, "store-")), ...extra });
 
-    it("changes nothing without the flag", async () => {
+    it("leaves a background task to core without the flag", async () => {
       const runtime = fakeRuntime("docker");
       const direct = await run(runtime, ["adapter"], { env: envFor(), input: [JSON.stringify(prompt)], endOnId: 3 });
       const proxied = await run(process.execPath, [PROXY, runtime, "adapter"], { env: envFor(), input: [JSON.stringify(prompt)], endOnId: 3 });

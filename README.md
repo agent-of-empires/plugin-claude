@@ -27,14 +27,15 @@ plugin from the TUI, the web dashboard, or `aoe plugin {enable,disable,update}`.
 
 `claude-proxy` (`src/proxy.ts`, launcher `.aoe-build/node/bin/claude-proxy`) is the
 plugin proxy the host puts between its ACP runner and the Claude adapter. It is
-built on the SDK in `src/proxy-sdk/` and registers no interpreters unless
-`AOE_CLAUDE_INTERPRETERS=1` (below): it
-relays the adapter's stream byte for byte and adds the `_meta.aoe.proxy` hello to
+built on the SDK in `src/proxy-sdk/`. It
+relays the adapter's stream byte for byte, apart from the frames it annotates, and adds
+the `_meta.aoe.proxy` hello to
 the initialize result (plugin id `agent-of-empires.claude`, protocol 2, primitive
-schema 4). With or without that flag it also adds `_meta.aoe.option_preview` to
+schema 4). It always annotates `parent_tool_call`, `memory_recall` and `ephemeral` on tool
+calls; `AOE_CLAUDE_INTERPRETERS=1` (below) turns on the rest. With or without that flag it also adds `_meta.aoe.option_preview` to
 AskUserQuestion options that have a preview, and `_meta.aoe.plan_proposal` to the
-ExitPlanMode permission request. The hello's `handles` is empty unless `AOE_CLAUDE_INTERPRETERS=1`; then it
-lists exactly the primitives the interpreters emit (`HANDLES` in `src/interpreters.ts`),
+ExitPlanMode permission request. The hello's `handles` lists exactly the primitives the
+interpreters emit (`DEFAULT_HANDLES` in `src/interpreters.ts`, or `HANDLES` with the flag),
 and core skips its own Claude parsing for each one. The proxy never sends a second copy of an
 adapter `tool_call`: it forwards the frame, adding `_meta.aoe` to it in place when an
 interpreter has a primitive for it, and anchors its own frames after it.
@@ -57,7 +58,7 @@ drops its own tailer.
   (`src/launch-config.ts`) and hands it to `buildInterpreters`
   (`src/interpreters.ts`). If the file is unreadable or invalid it warns on stderr
   and continues without it.
-- `AOE_CLAUDE_INTERPRETERS=1` turns on the Claude interpreters (default off): background
+- `AOE_CLAUDE_INTERPRETERS=1` turns on all the Claude interpreters (default off): background
   `Bash` and `Workflow` tasks, `TaskStop`, `ScheduleWakeup` and `Monitor` become
   `_meta.aoe` lifecycle primitives, and task ends and workflow progress are read from
   Claude's transcript under `CLAUDE_CONFIG_DIR` (else `~/.claude`), or inside the
@@ -72,11 +73,11 @@ drops its own tailer.
   `rate_limit` error also carries its reset time, from its quota report or its message. A
   reset time is also read from a turn nobody prompted whose whole output is one limit
   sentence. A sentence with no time and zone parks nothing (agent-of-empires#8047). The
-  flag is off by default because core still parses Claude's own `_meta` on a proxied
-  stream and would emit each of these twice. The flag goes away once core gates both that
-  parsing and `spawn_task_tailer` on `is_proxied()`.
-  The same flag turns on the tool-call interpreter
-  (`src/interpreters/claude-tool-calls.ts`), which annotates `_meta.aoe` on the adapter's
+  flag is off by default because core 1.31.0 shows less from these primitives than from its
+  own parsing: for example, a background command shows only its task id. What must change
+  first is in #75.
+  The tool-call interpreter
+  (`src/interpreters/claude-tool-calls.ts`) annotates `_meta.aoe` on the adapter's
   own `tool_call`: `parent_tool_call` from `claudeCode.parentToolUseId`, `memory_recall`
   from the `memory_recall` tool, `plan_proposal` from the `ExitPlanMode` plan, and
   `tool_presentation` (label only: the plugin sets no `role`) for `Skill`, `claude-skill`
@@ -84,7 +85,9 @@ drops its own tailer.
   content block on a separate `tool_call_update`, each side capped at 16 KiB as in core,
   unless the frame has a diff already. A `tool_call_update` with a heartbeat id
   (`<id>-heartbeat-<N>`) is marked `ephemeral`, so core drops it. This covers only adapters
-  that send such ids; the `claude-agent-acp` that core bundles no longer sends them. Frames
+  that send such ids; the `claude-agent-acp` that core bundles no longer sends them. Without
+  the flag it sends only `parent_tool_call`, `memory_recall` and `ephemeral`, also for a
+  session that is loading. With the flag, frames
   of a session that is loading produce nothing. Still in core: the approval
   plan that core 1.31.0 reads from `rawInput.plan` (it does not read `plan_proposal` on a
   request yet) and the compaction text (the adapter already sends a typed `compaction_update`,
@@ -197,7 +200,7 @@ src/
   rpc.ts               response builders
   proxy.ts             the claude-proxy entrypoint
   launch-config.ts     reads the AOE_PROXY_LAUNCH_CONFIG file
-  interpreters.ts      buildInterpreters: registers the Claude interpreters (behind AOE_CLAUDE_INTERPRETERS)
+  interpreters.ts      buildInterpreters: registers the Claude interpreters (most behind AOE_CLAUDE_INTERPRETERS)
   proxy-sdk/           the ACP proxy SDK
   interpreters/        Claude lifecycle and tool-call interpreters, tracker, transcript and journal tailers
 scripts/

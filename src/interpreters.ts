@@ -9,15 +9,17 @@ import { Tracker, type TrackerOptions } from "./interpreters/tracker.js";
 import type { LaunchConfig } from "./launch-config.js";
 import type { Interpreter, Primitive, PromptErrorInterpreter } from "./proxy-sdk/index.js";
 
-// The Claude interpreters are off unless this is "1". Core still parses Claude's own
-// `_meta` on a proxied stream and would emit every background task, wakeup and monitor
-// a second time. Removing the flag, and registering the interpreters always, is a
-// follow-up once core gates that parsing on `is_proxied()`.
+// "1" turns on every Claude interpreter. Without it only the primitives in DEFAULT_HANDLES are
+// sent. Core skips its own parsing of a claimed primitive, so nothing doubles, but for the others
+// core 1.31.0 shows less from the primitive than from its own parsing (issue #75).
 const INTERPRETERS_ENV = "AOE_CLAUDE_INTERPRETERS";
+
+/** The claims without the flag: what core shows the same from the primitive as from its own parsing. */
+export const DEFAULT_HANDLES: readonly Primitive[] = ["ephemeral", "parent_tool_call", "memory_recall"];
 
 /**
  * Every primitive the interpreters below emit, and nothing else: the proxy claims exactly this
- * set in its hello while they run. Core drops the connection on an unclaimed primitive, and
+ * set in its hello with the flag. Core drops the connection on an unclaimed primitive, and
  * skips its own parsing of a claimed one, so a claim the interpreters never send loses data.
  */
 export const HANDLES: readonly Primitive[] = ["background_task", "workflow_run", "wakeup", "monitor", "rate_limit", "turn_error", "ephemeral", "parent_tool_call", "memory_recall"];
@@ -25,7 +27,7 @@ export const HANDLES: readonly Primitive[] = ["background_task", "workflow_run",
 export interface BuiltInterpreters {
   interpreters: Interpreter[];
   promptErrorInterpreters: PromptErrorInterpreter[];
-  /** The hello's `handles`: {@link HANDLES} while the interpreters run, else none. */
+  /** The hello's `handles`: {@link HANDLES} with the flag, else {@link DEFAULT_HANDLES}. */
   handles: Primitive[];
   /** Stops the tailers, renewal timers and stdin listener. Call it when the session ends. */
   dispose(): void;
@@ -40,7 +42,8 @@ export function buildInterpreters(
   { command, args, emit }: { command: string; args: string[]; emit: TrackerOptions["emit"] },
 ): BuiltInterpreters {
   if (process.env[INTERPRETERS_ENV] !== "1") {
-    return { interpreters: [], promptErrorInterpreters: [], handles: [], dispose() {} };
+    // No load window: core reads these fields on replayed calls too, and they start nothing.
+    return { interpreters: [createClaudeToolCalls(undefined, false)], promptErrorInterpreters: [], handles: [...DEFAULT_HANDLES], dispose() {} };
   }
   // A sandbox launch's argv starts with the container runtime binary (docker, podman or container), which also runs the exec.
   const containerId = launch?.containerId || null;
