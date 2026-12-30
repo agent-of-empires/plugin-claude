@@ -1,8 +1,9 @@
-// Holds the open background tasks and workflow runs of a session. Each launch
-// holds one task lease for `ttl_ms`, renewed every ttl/2 until its task ends as
-// reported by the transcript tailer.
+// Holds the open background tasks, workflow runs and watches of a session, until
+// each ends as reported by the transcript tailer. A task or run holds one task
+// lease for `ttl_ms`, renewed every ttl/2. A watch (a Monitor) holds none and
+// ends on its own timeout too.
 
-import type { Emission, RunProgress, TaskOutcome } from "../proxy-sdk/index.js";
+import type { AoePrimitives, Emission, RunProgress, TaskOutcome } from "../proxy-sdk/index.js";
 import { followJournal } from "./workflow-journal.js";
 import type { FileSource } from "./file-source.js";
 import { followTask, type TaskEnd } from "./task-transcript.js";
@@ -17,8 +18,9 @@ export interface TaskLaunch {
   /** The launching tool call: its transcript notification must name it, and every emission rides on it. */
   toolCallId: string;
   workflow?: { runId: string; name: string; transcriptDir: string };
-  /** Arms the monitor badge on the opening `started` emission (not on renewals). */
+  /** Arms the monitor badge on the opening `started` emission (not on renewals). An end with a known status ends it too. */
   monitor?: boolean;
+  watch?: { timeoutMs?: number };
 }
 
 interface Open {
@@ -26,6 +28,8 @@ interface Open {
   progress: RunProgress | null;
   timer: ReturnType<typeof setTimeout> | null;
   tails: Array<{ stop(): void }>;
+  /** A watch whose transcript cannot be found: nothing is read for it, so it takes no slot. */
+  lost?: boolean;
 }
 
 export interface TrackerOptions {
@@ -35,7 +39,7 @@ export interface TrackerOptions {
   ttlMs?: number;
 }
 
-/** A task costs one tracking slot, and its workflow journal costs another (one wire lease either way). */
+/** A task costs one tracking slot, and its workflow journal costs another (one wire lease either way, none for a watch). */
 const units = (launch: TaskLaunch) => (launch.workflow ? 2 : 1);
 
 const keyOf = (sessionId: string, taskId: string) => `${sessionId}\0${taskId}`;
@@ -57,6 +61,7 @@ export class Tracker {
    * emission for the caller to emit. Tailers start as a side effect. Opening a
    * task that is open already renews it; a new launch under the same task id
    * takes it over. Null when the tracker holds `MAX_OPEN` already: the launch is ignored.
+   * Also null for a watch: it has no lease to renew, and its timeout counts from the first open.
    */
   open(launch: TaskLaunch): Emission | null {
     const key = keyOf(launch.sessionId, launch.taskId);
@@ -73,33 +78,45 @@ export class Tracker {
       this.tasks.set(key, task);
       this.follow(key, task);
     }
+    if (launch.watch) {
+      return null;
+    }
     this.arm(key, task);
     return this.started(task, launch.monitor);
   }
 
-  /** The `ended` emission of an open task, or null when it is not open (an end needs its start). */
-  end(sessionId: string, taskId: string, outcome: { status?: TaskOutcome; exitCode?: number }): Emission | null {
+  /** The `ended` emissions of an open task, none when it is not open (an end needs its start). */
+  end(sessionId: string, taskId: string, outcome: { status?: TaskOutcome; exitCode?: number }): Emission[] {
     const key = keyOf(sessionId, taskId);
     const task = this.tasks.get(key);
     if (!task) {
-      return null;
+      return [];
     }
     this.close(key);
     const { launch } = task;
-    return {
-      sessionId,
-      update: carrier(launch.toolCallId),
-      aoe: launch.workflow
-        ? { workflow_run: { id: launch.workflow.runId, state: "ended" } }
-        : {
-            background_task: {
-              id: taskId,
-              state: "ended",
-              ...(outcome.status && { status: outcome.status }),
-              ...(outcome.exitCode !== undefined && { exit_code: outcome.exitCode }),
-            },
-          },
-    };
+    const emission = (aoe: AoePrimitives): Emission => ({ sessionId, update: carrier(launch.toolCallId), aoe });
+    if (launch.workflow) {
+      return [emission({ workflow_run: { id: launch.workflow.runId, state: "ended" } })];
+    }
+    // Core ends a monitor's wait only by the tool call id it rode on.
+    const waitEnd = emission({ background_task: { id: launch.toolCallId, state: "ended", status: outcome.status } });
+    if (launch.watch) {
+      return [waitEnd];
+    }
+    const ends = [
+      emission({
+        background_task: {
+          id: taskId,
+          state: "ended",
+          ...(outcome.status && { status: outcome.status }),
+          ...(outcome.exitCode !== undefined && { exit_code: outcome.exitCode }),
+        },
+      }),
+    ];
+    if (launch.monitor && outcome.status) {
+      ends.push(waitEnd);
+    }
+    return ends;
   }
 
   /** Calls `run` once after `ms`, unless `cancel`, another call with this key or `dispose` comes first. */
@@ -130,8 +147,8 @@ export class Tracker {
 
   private load(): number {
     let total = 0;
-    for (const { launch } of this.tasks.values()) {
-      total += units(launch);
+    for (const { launch, lost } of this.tasks.values()) {
+      total += lost ? 0 : units(launch);
     }
     return total;
   }
@@ -160,12 +177,22 @@ export class Tracker {
         sessionId: launch.sessionId,
         taskId: launch.taskId,
         toolCallId: launch.toolCallId,
-        // A tailer that a takeover stopped may still report once: only the current launch can end the task.
-        onEnd: (outcome: TaskEnd) => this.tasks.get(key) === task && this.send(this.end(launch.sessionId, launch.taskId, outcome)),
-        // With no end seen, the status stays unknown.
-        onGone: () => this.tasks.get(key) === task && this.send(this.end(launch.sessionId, launch.taskId, {})),
+        onEnd: (outcome: TaskEnd) => this.finish(key, task, outcome),
+        // With no end seen, the status stays unknown. A watch stays open for its timeout or TaskStop.
+        onGone: () => {
+          if (launch.watch) {
+            task.lost = true;
+          } else {
+            this.finish(key, task, {});
+          }
+        },
       }),
     );
+    if (launch.watch?.timeoutMs) {
+      // Claude reports a Monitor's timeout without a status, so only a timer can end it.
+      task.timer = setTimeout(() => this.finish(key, task, { status: "stopped" }), launch.watch.timeoutMs);
+      task.timer.unref();
+    }
     if (launch.workflow) {
       const { name, transcriptDir } = launch.workflow;
       task.tails.push(
@@ -181,6 +208,13 @@ export class Tracker {
           },
         }),
       );
+    }
+  }
+
+  /** A timer or tailer that a takeover stopped may still report once: only the current launch can end the task. */
+  private finish(key: string, task: Open, outcome: { status?: TaskOutcome; exitCode?: number }): void {
+    if (this.tasks.get(key) === task) {
+      this.end(task.launch.sessionId, task.launch.taskId, outcome).forEach((e) => this.send(e));
     }
   }
 
@@ -214,10 +248,7 @@ export class Tracker {
   }
 
   /** Timers and tailers have no caller to throw to, and an emit after the run ended is ignored. */
-  send(emission: Emission | null): void {
-    if (!emission) {
-      return;
-    }
+  send(emission: Emission): void {
     try {
       this.opts.emit(emission);
     } catch (err) {
