@@ -147,8 +147,8 @@ hooks, trust data and companion extension.
 `CLAUDE_CONFIG_DIR`, else `~/.claude`, pinned per conversation and not exported for the
 default folder. It changes nothing while core ships its bundled `claude` fallback: core
 routes by the fallback's store, and refuses the plugin's whole `claude` declaration if the
-two differ. The manifest test compares them at the pinned core release. The transcript
-layout (`store.transcript`) needs plugin API 75. No manifest field exists yet for the
+two differ. The manifest test compares them at the pinned core release. It also declares the
+transcript layout, `projects/{cwd}/{id}.jsonl`. No manifest field exists yet for the
 fullscreen probe or the startup banner patterns (agent-of-empires#8464), so core's Claude
 profile still supplies both.
 
