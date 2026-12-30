@@ -1,6 +1,6 @@
-// Holds the open background tasks and workflow runs of a session. Each holds a
-// task lease for `ttl_ms`, so the tracker renews it every ttl/2 until the task
-// ends, which the transcript tailer reports.
+// Holds the open background tasks and workflow runs of a session. Each launch
+// holds one task lease for `ttl_ms`, renewed every ttl/2 until its task ends as
+// reported by the transcript tailer.
 
 import type { Emission, RunProgress, TaskOutcome } from "../proxy-sdk/index.js";
 import { followJournal } from "./workflow-journal.js";
@@ -8,7 +8,7 @@ import type { FileSource } from "./file-source.js";
 import { followTask, type TaskEnd } from "./task-transcript.js";
 
 export const TASK_TTL_MS = 60_000;
-/** Open tasks plus runs per tracker. Core's lease bound is 256 and shared, and it drops the integration beyond it. */
+/** Conservative local tracking budget. Workflows also follow a journal. Core's shared lease bound is 256. */
 export const MAX_OPEN = 128;
 
 export interface TaskLaunch {
@@ -35,7 +35,7 @@ export interface TrackerOptions {
   ttlMs?: number;
 }
 
-/** A task holds one lease, and its workflow run another. */
+/** A task costs one tracking slot, and its workflow journal costs another (one wire lease either way). */
 const units = (launch: TaskLaunch) => (launch.workflow ? 2 : 1);
 
 const keyOf = (sessionId: string, taskId: string) => `${sessionId}\0${taskId}`;
@@ -89,15 +89,16 @@ export class Tracker {
     return {
       sessionId,
       update: carrier(launch.toolCallId),
-      aoe: {
-        background_task: {
-          id: taskId,
-          state: "ended",
-          ...(outcome.status && { status: outcome.status }),
-          ...(outcome.exitCode !== undefined && { exit_code: outcome.exitCode }),
-        },
-        ...(launch.workflow && { workflow_run: { id: launch.workflow.runId, state: "ended" as const } }),
-      },
+      aoe: launch.workflow
+        ? { workflow_run: { id: launch.workflow.runId, state: "ended" } }
+        : {
+            background_task: {
+              id: taskId,
+              state: "ended",
+              ...(outcome.status && { status: outcome.status }),
+              ...(outcome.exitCode !== undefined && { exit_code: outcome.exitCode }),
+            },
+          },
     };
   }
 
@@ -141,9 +142,12 @@ export class Tracker {
       sessionId: launch.sessionId,
       update: carrier(launch.toolCallId),
       aoe: {
-        background_task: { id: launch.taskId, state: "started", ttl_ms: this.ttlMs },
+        // The workflow primitive holds its own task lease. Emitting a background
+        // task as well would show the same launch as a shell and as a run.
+        ...(launch.workflow
+          ? { workflow_run: { id: launch.workflow.runId, state: "started" as const, ttl_ms: this.ttlMs, progress: task.progress } }
+          : { background_task: { id: launch.taskId, state: "started" as const, ttl_ms: this.ttlMs } }),
         ...(monitor && { monitor: { description: null } }),
-        ...(launch.workflow && { workflow_run: { id: launch.workflow.runId, state: "started" as const, ttl_ms: this.ttlMs, progress: task.progress } }),
       },
     };
   }
