@@ -152,8 +152,8 @@ step is needed. `claude plugin list` shows it as `agent-of-empires-claude@skills
 `hooks/hooks.json`) writes the pending approval to
 `integration-agent-of-empires.claude.json` in the session's hook directory with
 `reply_keys = ["F12"]` and refreshes it every 5 seconds. The report title carries the full
-operation without clipping; if the full prompt cannot fit the 64 KiB report, the hook
-publishes nothing and Claude keeps its own dialog. When Claude offers permission
+operation as JSON without clipping; if the full prompt cannot fit the 64 KiB report, the
+hook publishes nothing and Claude keeps its own dialog. When Claude offers permission
 suggestions, the title also states each destination (persistence) and rule scope that
 allow always grants; it does not offer allow always when a suggestion cannot be stated in
 full. The host shows the prompt and writes `integration-agent-of-empires.claude.reply.json`
@@ -162,9 +162,21 @@ allow always with the permission suggestions, or deny) and removes the report an
 files. It does not publish for `AskUserQuestion`, for `dontAsk`/`bypassPermissions`, outside
 an AoE instance, or for a conversation the session-id sidecar names differently.
 
+A Yes in Claude's own terminal dialog does not terminate Claude's `PermissionRequest`
+hook, so the hook also watches the session transcript for the `call-started` entry Claude
+writes when the permission is accepted, and stops and removes its report immediately
+(including for a long-running command). Lifecycle hooks (`UserPromptSubmit`, `PostToolUse`,
+`PostToolUseFailure`, `Stop`, `StopFailure`, `Interrupt`, `SessionEnd`) run
+`scripts/retire-report.mjs` to retire a matching report as a fallback. If another live
+prompt replaces the report, the previous hook notices it no longer owns the file and exits
+without touching the new one. The `PermissionRequest` hook has a 600 second timeout: when
+it expires Claude stops the hook and the AoE prompt disappears while Claude's own terminal
+dialog stays open, so answer in the terminal or from AoE before then.
+
 The built-in `reply_fallback` keys (`1`, `2`, `3`) are gone because the manifest refuses
-them with native replies enabled. Without the extension installed, no prompt is
-published; Claude keeps its own dialog and the pane hooks keep status detection.
+them with native replies enabled. With `replies = true`, skipping the companion extension
+loses the `1`/`2`/`3` approval keys in AoE for Claude: no prompt is published, Claude keeps
+its own dialog and the pane hooks keep status detection.
 
 ## Layout
 
@@ -174,8 +186,8 @@ package.json           build + dev tooling (tsc, eslint, vitest)
 tsconfig.json
 claude-extension/      the Claude Code plugin installed by the companion extension
   .claude-plugin/plugin.json
-  hooks/hooks.json     PermissionRequest hook declaration
-  scripts/             report/reply helpers and the PermissionRequest hook
+  hooks/hooks.json     PermissionRequest and lifecycle cleanup hook declarations
+  scripts/             report/reply helpers, the PermissionRequest hook and lifecycle cleanup
 src/
   index.ts             the JSON-RPC worker loop
   rpc.ts               response builders

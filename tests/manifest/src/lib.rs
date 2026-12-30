@@ -225,6 +225,10 @@ mod tests {
                     "claude-extension/scripts/permission-request.mjs",
                     "skills/agent-of-empires-claude/scripts/permission-request.mjs"
                 ),
+                (
+                    "claude-extension/scripts/retire-report.mjs",
+                    "skills/agent-of-empires-claude/scripts/retire-report.mjs"
+                ),
             ]
         );
         // Every source the extension declares ships in the plugin tree.

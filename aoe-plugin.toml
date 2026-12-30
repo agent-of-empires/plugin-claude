@@ -76,12 +76,17 @@ command = "claude"
 provider_versions = [">=1.0.0"]
 # The companion extension publishes the pending permission prompt in its integration report so
 # the host can show and answer it from the TUI or the Web dashboard, like any reply-enabled
-# provider. The report carries the full operation and the destination and scope of every
+# provider. The report carries the full operation as JSON and the destination and scope of every
 # allow-always grant (or omits allow-always when a grant cannot be stated); a prompt too large for
 # the 64 KiB report is left to Claude's own dialog. Its PermissionRequest hook refreshes the
-# report while the prompt waits and answers the reply file in-process. `reply_fallback` is
-# refused with native replies enabled, so the built-in 1/2/3 keystrokes are gone; a prompt no
-# extension publishes keeps Claude's own dialog.
+# report while the prompt waits and answers the reply file in-process. The hook also stops and
+# removes its report when the user answers in Claude's terminal dialog; lifecycle hooks retire
+# a report if the hook cannot observe that answer, and an owner check stops concurrent hooks
+# fighting over the single report file. After the hook's 600 second timeout Claude stops it and
+# the AoE prompt disappears while Claude's own terminal dialog stays open. `reply_fallback` is
+# refused with native replies enabled, so the built-in 1/2/3 keystrokes are gone; with
+# replies = true, skipping the companion extension loses the 1/2/3 approval keys in AoE for
+# Claude, and a prompt no extension publishes keeps Claude's own dialog.
 replies = true
 
 [agent_integrations.launch]
@@ -113,8 +118,10 @@ sandbox = "always"
 # skills-directory plugin loader auto-loads it without a marketplace or a separate register step
 # (claude plugin list shows <name>@skills-dir as loaded, and claude plugin details lists its
 # PermissionRequest hook; checked on 2.1.358). Its PermissionRequest hook writes the integration
-# report and answers the reply file. The extension is offered once per Claude config directory;
-# without it, nothing publishes a prompt and the terminal dialog stays as it was.
+# report and answers the reply file, and its lifecycle hooks retire a report answered in Claude's
+# own terminal dialog. The extension is offered once per Claude config directory; without it,
+# nothing publishes a prompt, the terminal dialog stays as it was, and with replies = true the
+# 1/2/3 approval keys are unavailable in AoE for Claude.
 [agent_integrations.extension]
 config_dir = ".claude"
 config_dir_env_var = "CLAUDE_CONFIG_DIR"
@@ -134,6 +141,10 @@ target = "skills/agent-of-empires-claude/scripts/report.mjs"
 [[agent_integrations.extension.files]]
 source = "claude-extension/scripts/permission-request.mjs"
 target = "skills/agent-of-empires-claude/scripts/permission-request.mjs"
+
+[[agent_integrations.extension.files]]
+source = "claude-extension/scripts/retire-report.mjs"
+target = "skills/agent-of-empires-claude/scripts/retire-report.mjs"
 
 [agent_integrations.hooks]
 settings_rel_path = ".claude/settings.json"

@@ -1,6 +1,7 @@
 import { spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import {
+  appendFileSync,
   chmodSync,
   existsSync,
   mkdirSync,
@@ -21,15 +22,20 @@ import {
   REPLY_NAME,
   SNAPSHOT_NAME,
   approvalTitle,
+  approvalTitleMatches,
   buildApprovalPrompt,
   buildSnapshot,
   canonicalLaunchId,
+  createCallStartedWatcher,
   describePermissionSuggestion,
   integrationPaths,
+  isCallStartedFor,
+  ownsReport,
   parseProviderVersion,
   permissionDecision,
   permissionSuggestions,
   prepareApprovalReport,
+  readPublishedReport,
   readReply,
   resolveInstanceId,
   sessionBindingAllows,
@@ -41,6 +47,9 @@ import {
 
 const SCRIPT = fileURLToPath(
   new URL("../../claude-extension/scripts/permission-request.mjs", import.meta.url),
+);
+const RETIRE_SCRIPT = fileURLToPath(
+  new URL("../../claude-extension/scripts/retire-report.mjs", import.meta.url),
 );
 const LAUNCH_ID = "11111111-2222-3333-4444-555555555555";
 const SESSION_ID = "abc123";
@@ -62,12 +71,12 @@ function fakeClaude(binDir: string, output = "2.1.337 (Claude Code)"): void {
 
 type HookInput = Record<string, unknown>;
 
-function runHook(input: HookInput, env: Record<string, string>) {
+function runScript(script: string, input: HookInput, env: Record<string, string>) {
   const inherited: NodeJS.ProcessEnv = { ...process.env };
   for (const name of ["AOE_INSTANCE_ID", "AOE_INTEGRATION_DIR", "AOE_SESSION_SOURCE", "AOE_AGENT_BIN"]) {
     delete inherited[name];
   }
-  const child = spawn(process.execPath, [SCRIPT], {
+  const child = spawn(process.execPath, [script], {
     env: { ...inherited, ...env },
     stdio: ["pipe", "pipe", "pipe"],
   });
@@ -80,6 +89,14 @@ function runHook(input: HookInput, env: Record<string, string>) {
     child.on("close", (code) => resolve({ code, stdout, stderr }));
   });
   return { child, done };
+}
+
+function runHook(input: HookInput, env: Record<string, string>) {
+  return runScript(SCRIPT, input, env);
+}
+
+function runRetire(input: HookInput, env: Record<string, string>) {
+  return runScript(RETIRE_SCRIPT, input, env);
 }
 
 async function waitFor(check: () => boolean, timeoutMs = 8_000): Promise<void> {
@@ -103,10 +120,13 @@ afterEach(() => {
 });
 
 describe("companion plugin package", () => {
-  it("declares the PermissionRequest command that runs the bridge script", () => {
+  it("declares the PermissionRequest bridge and lifecycle cleanup hooks", () => {
     const hooks = JSON.parse(
       readFileSync(new URL("../../claude-extension/hooks/hooks.json", import.meta.url), "utf8"),
-    ) as { hooks: { PermissionRequest: Array<{ hooks: Array<Record<string, unknown>> }> } };
+    ) as {
+      description: string;
+      hooks: Record<string, Array<{ hooks: Array<Record<string, unknown>> }>>;
+    };
     const handlers = hooks.hooks.PermissionRequest.flatMap((group) => group.hooks);
     expect(handlers).toHaveLength(1);
     expect(handlers[0]).toMatchObject({
@@ -116,6 +136,25 @@ describe("companion plugin package", () => {
     });
     expect(handlers[0]).not.toHaveProperty("args");
     expect(String(handlers[0].command)).toContain("${CLAUDE_PLUGIN_ROOT}/scripts/permission-request.mjs");
+    expect(hooks.description).toContain("600 second timeout");
+
+    const lifecycle = [
+      "UserPromptSubmit",
+      "PostToolUse",
+      "PostToolUseFailure",
+      "Stop",
+      "StopFailure",
+      "Interrupt",
+      "SessionEnd",
+    ];
+    for (const event of lifecycle) {
+      const retire = hooks.hooks[event].flatMap((group) => group.hooks);
+      expect(retire, event).toHaveLength(1);
+      expect(retire[0], event).toMatchObject({
+        type: "command",
+        command: 'node "${CLAUDE_PLUGIN_ROOT}/scripts/retire-report.mjs"',
+      });
+    }
   });
 });
 
@@ -178,26 +217,26 @@ describe("report helpers", () => {
       kind: "approval",
       id: "perm-1",
       title:
-        "Allow Bash: rm -rf node_modules? Always allows: allow Bash(rm -rf node_modules) in this session only.",
+        'Allow Bash: {"command":"rm -rf node_modules"}? Always allows: allow Bash(rm -rf node_modules) in this session only.',
       allow_always: true,
     });
     const noAlways = buildApprovalPrompt({ ...input, permission_suggestions: [] }, "perm-2");
     expect(noAlways).toEqual({
       kind: "approval",
       id: "perm-2",
-      title: "Allow Bash: rm -rf node_modules?",
+      title: 'Allow Bash: {"command":"rm -rf node_modules"}?',
       allow_always: false,
     });
     expect(permissionSuggestions({ permission_suggestions: "no" })).toEqual([]);
   });
 
-  it("publishes the full command without clipping", () => {
+  it("publishes the full tool input as JSON without clipping or flattening", () => {
     const command = `echo ${'a'.repeat(300)} && rm -rf /important`;
     const prompt = buildApprovalPrompt(
       { tool_name: "Bash", tool_input: { command }, permission_suggestions: [] },
       "perm-long",
     );
-    expect(prompt.title).toBe(`Allow Bash: ${command}?`);
+    expect(prompt.title).toBe(`Allow Bash: ${JSON.stringify({ command })}?`);
     expect(prompt.title).not.toContain("…");
     expect(approvalTitle({ tool_name: "Bash", tool_input: { command } })).toContain(command);
     const report = prepareApprovalReport(
@@ -215,23 +254,50 @@ describe("report helpers", () => {
         promptId: "perm-long",
       },
     );
-    expect(report?.snapshot.prompt?.title).toContain(command);
+    expect(report?.snapshot.prompt?.title).toContain(JSON.stringify({ command }));
+
+    const tricky = [
+      [{ tool_name: "Bash", tool_input: { command: "echo ok # note\nrm -rf data" } }, '{"command":"echo ok # note\\nrm -rf data"}'],
+      [{ tool_name: "Bash", tool_input: { command: "ls", dangerouslyDisableSandbox: true } }, '{"command":"ls","dangerouslyDisableSandbox":true}'],
+      [{ tool_name: "Write", tool_input: { file_path: "/a/.zshrc", content: "export X=1\n" } }, '{"file_path":"/a/.zshrc","content":"export X=1\\n"}'],
+      [{ tool_name: "Grep", tool_input: { path: "/repo", pattern: "TODO" } }, '{"path":"/repo","pattern":"TODO"}'],
+      [{ tool_name: "ExitPlanMode", tool_input: { plan: "# Plan\nstep one" } }, '{"plan":"# Plan\\nstep one"}'],
+    ] as const;
+    for (const [input, json] of tricky) {
+      const title = approvalTitle(input);
+      expect(title).toBe(`Allow ${input.tool_name}: ${json}?`);
+      expect(title).not.toContain("\n");
+      expect(approvalTitleMatches(title, input.tool_name, input.tool_input)).toBe(true);
+      expect(approvalTitleMatches(`${title} Always allows: allow in this session only.`, input.tool_name, input.tool_input)).toBe(true);
+      expect(approvalTitleMatches("Allow Bash: other?", input.tool_name, input.tool_input)).toBe(false);
+    }
   });
 
   it("does not publish an approval whose full input exceeds the report limit", () => {
-    const input = {
+    const largeInput = {
       hook_event_name: "PermissionRequest",
-      tool_name: "Bash",
-      tool_input: { command: `echo ${'x'.repeat(70_000)}` },
+      tool_name: "Write",
+      tool_input: { file_path: "/tmp/large.txt", content: "x".repeat(70_000) },
       session_id: SESSION_ID,
     };
     expect(
-      prepareApprovalReport(input, {
+      prepareApprovalReport(largeInput, {
         env: {},
         instanceId: "inst-1",
         providerVersion: "2.1.337",
         writerPid: 1,
         promptId: "perm-huge",
+      }),
+    ).toBeUndefined();
+    expect(approvalTitle(largeInput)).toContain("x".repeat(70_000));
+    const bashInput = { ...largeInput, tool_name: "Bash", tool_input: { command: `echo ${'x'.repeat(70_000)}` } };
+    expect(
+      prepareApprovalReport(bashInput, {
+        env: {},
+        instanceId: "inst-1",
+        providerVersion: "2.1.337",
+        writerPid: 1,
+        promptId: "perm-huge-bash",
       }),
     ).toBeUndefined();
   });
@@ -258,6 +324,29 @@ describe("report helpers", () => {
     expect(
       describePermissionSuggestion({ type: "addDirectories", destination: "projectSettings", directories: ["/tmp"] }),
     ).toBe("add directories /tmp in project settings (persists for this project, shared)");
+    expect(
+      describePermissionSuggestion({
+        type: "removeRules",
+        behavior: "allow",
+        destination: "session",
+        rules: [{ toolName: "Bash", ruleContent: "ls" }],
+      }),
+    ).toBe("remove allow rules Bash(ls) in this session only");
+    expect(
+      describePermissionSuggestion({
+        type: "removeRules",
+        behavior: "deny",
+        destination: "userSettings",
+        rules: [{ toolName: "Bash" }],
+      }),
+    ).toBe("remove deny rules Bash in user settings (persists for all projects)");
+    expect(
+      describePermissionSuggestion({
+        type: "removeRules",
+        destination: "session",
+        rules: [{ toolName: "Bash" }],
+      }),
+    ).toBeUndefined();
     expect(describePermissionSuggestion({ type: "addRules", behavior: "allow", destination: "session", rules: [{ toolName: "Bash", ruleContent: "ls" }], extra: true })).toBeUndefined();
   });
 
@@ -271,7 +360,12 @@ describe("report helpers", () => {
       },
       "perm-unknown",
     );
-    expect(prompt).toEqual({ kind: "approval", id: "perm-unknown", title: "Allow Bash: ls?", allow_always: false });
+    expect(prompt).toEqual({
+      kind: "approval",
+      id: "perm-unknown",
+      title: 'Allow Bash: {"command":"ls"}?',
+      allow_always: false,
+    });
     const suggestionFailure = { ...prompt, allow_always: true };
     expect(
       permissionDecision(suggestionFailure, { kind: "approval", choice: "allow_always" }, { command: "ls" }, [unknown]),
@@ -424,13 +518,40 @@ describe("report helpers", () => {
     });
     chmodSync(replyPath(dir), 0o644);
     expect(readReply(dir, process.getuid?.() ?? 0, snapshot, true)).toBeUndefined();
+
+    expect(ownsReport(dir, snapshot)).toBe(true);
+    expect(ownsReport(dir, { ...snapshot, prompt: { ...snapshot.prompt, id: "other" } })).toBe(false);
+    expect(readPublishedReport(dir)).toEqual(snapshot);
+  });
+
+  it("detects the transcript entry Claude writes when a permission is accepted", () => {
+    const dir = tempDir();
+    const transcript = path.join(dir, "session.jsonl");
+    const toolInput = { command: "sleep 60" };
+    writeFileSync(
+      transcript,
+      `${JSON.stringify({ type: "call-started", name: "Bash", input: toolInput })}\n`,
+    );
+    expect(isCallStartedFor({ type: "call-started", name: "Bash", input: toolInput }, "Bash", toolInput)).toBe(true);
+    expect(isCallStartedFor({ type: "call-started", name: "Bash", input: { command: "ls" } }, "Bash", toolInput)).toBe(false);
+    const watcher = createCallStartedWatcher(transcript, "Bash", toolInput);
+    expect(watcher.check()).toBe(false);
+    appendFileSync(transcript, `${JSON.stringify({ type: "call-started", name: "Write", input: { file_path: "/tmp/x" } })}\n`);
+    expect(watcher.check()).toBe(false);
+    appendFileSync(transcript, "not json\n");
+    appendFileSync(
+      transcript,
+      `${JSON.stringify({ type: "call-started", name: "Bash", input: { command: "sleep 60" } })}\n`,
+    );
+    expect(watcher.check()).toBe(true);
+    expect(createCallStartedWatcher(path.join(dir, "missing.jsonl"), "Bash", toolInput).check()).toBe(false);
   });
 });
 
 describe("PermissionRequest hook process", () => {
   const baseInput = {
     session_id: SESSION_ID,
-    transcript_path: "/tmp/transcript.jsonl",
+    transcript_path: "/tmp/aoe-claude-ext-missing-transcript.jsonl",
     cwd: "/tmp/project",
     permission_mode: "default",
     hook_event_name: "PermissionRequest",
@@ -501,7 +622,7 @@ describe("PermissionRequest hook process", () => {
       prompt: {
         kind: "approval",
         title:
-          "Allow Bash: rm -rf node_modules? Always allows: allow Bash(rm -rf node_modules) in local settings (persists for this project, local machine only).",
+          'Allow Bash: {"command":"rm -rf node_modules","description":"Remove node_modules"}? Always allows: allow Bash(rm -rf node_modules) in local settings (persists for this project, local machine only).',
         allow_always: true,
       },
     });
@@ -545,6 +666,89 @@ describe("PermissionRequest hook process", () => {
         });
       }
       expect(existsSync(reportPath(dir))).toBe(false);
+    }
+  });
+
+  it("retires the report and exits when Claude accepts the dialog in the terminal", async () => {
+    const { dir, env } = setupEnv();
+    const transcript = path.join(dir, "transcript.jsonl");
+    writeFileSync(transcript, "");
+    const input = { ...baseInput, transcript_path: transcript };
+    const hook = runHook(input, env);
+    await waitFor(() => existsSync(reportPath(dir)));
+    appendFileSync(
+      transcript,
+      `${JSON.stringify({ type: "call-started", name: "Bash", input: input.tool_input })}\n`,
+    );
+    const result = await hook.done;
+    expect(result.code, result.stderr).toBe(0);
+    expect(result.stdout).toBe("");
+    expect(existsSync(reportPath(dir))).toBe(false);
+  });
+
+  it("stops publishing when another live prompt owns the report", async () => {
+    const { dir, env } = setupEnv();
+    const first = runHook({ ...baseInput, tool_input: { command: "touch m1" }, permission_suggestions: [] }, env);
+    await waitFor(() => existsSync(reportPath(dir)));
+    const firstReport = readPublishedReport(dir) as ReportShape;
+    const second = runHook({ ...baseInput, tool_input: { command: "touch m2" }, permission_suggestions: [] }, env);
+    await waitFor(() => {
+      const current = readPublishedReport(dir) as ReportShape | undefined;
+      return current?.writer_pid === second.child.pid && current.prompt.id !== firstReport.prompt.id;
+    });
+    const firstResult = await first.done;
+    expect(firstResult.code, firstResult.stderr).toBe(0);
+    const current = readPublishedReport(dir) as ReportShape;
+    expect(current.writer_pid).toBe(second.child.pid);
+    expect(current.prompt.title).toBe('Allow Bash: {"command":"touch m2"}?');
+    writeFileSync(replyPath(dir), JSON.stringify(validReply(current, "allow")), { mode: 0o600 });
+    chmodSync(replyPath(dir), 0o600);
+    const secondResult = await second.done;
+    expect(secondResult.code, secondResult.stderr).toBe(0);
+    expect(JSON.parse(secondResult.stdout).hookSpecificOutput.decision.behavior).toBe("allow");
+    expect(existsSync(reportPath(dir))).toBe(false);
+  });
+
+  it("retires a matching report from lifecycle hooks and leaves other prompts alone", async () => {
+    const { dir, env } = setupEnv();
+    const hook = runHook(baseInput, env);
+    await waitFor(() => existsSync(reportPath(dir)));
+
+    const mismatch = await runRetire(
+      { ...baseInput, hook_event_name: "PostToolUse", tool_name: "Bash", tool_input: { command: "touch other" } },
+      env,
+    ).done;
+    expect(mismatch.code, mismatch.stderr).toBe(0);
+    expect(existsSync(reportPath(dir))).toBe(true);
+
+    const foreignSession = await runRetire(
+      { ...baseInput, hook_event_name: "Stop", session_id: "another-session" },
+      env,
+    ).done;
+    expect(foreignSession.code).toBe(0);
+    expect(existsSync(reportPath(dir))).toBe(true);
+
+    const matching = await runRetire(
+      { ...baseInput, hook_event_name: "PostToolUse" },
+      env,
+    ).done;
+    expect(matching.code, matching.stderr).toBe(0);
+    expect(existsSync(reportPath(dir))).toBe(false);
+    const result = await hook.done;
+    expect(result.code, result.stderr).toBe(0);
+    expect(result.stdout).toBe("");
+  });
+
+  it("retires the report on stop or a new prompt", async () => {
+    for (const event of ["Stop", "UserPromptSubmit", "SessionEnd"] as const) {
+      const { dir, env } = setupEnv();
+      const hook = runHook(baseInput, env);
+      await waitFor(() => existsSync(reportPath(dir)));
+      const retired = await runRetire({ ...baseInput, hook_event_name: event }, env).done;
+      expect(retired.code, retired.stderr).toBe(0);
+      expect(existsSync(reportPath(dir)), event).toBe(false);
+      const result = await hook.done;
+      expect(result.code, result.stderr).toBe(0);
     }
   });
 

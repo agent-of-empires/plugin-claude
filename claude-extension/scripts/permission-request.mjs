@@ -11,9 +11,11 @@ import {
   HEARTBEAT_MS,
   POLL_MS,
   SESSION_SOURCE_ENV,
+  createCallStartedWatcher,
   ensureIntegrationDirectory,
   integrationPaths,
   isRecord,
+  ownsReport,
   parseProviderVersion,
   permissionDecision,
   prepareApprovalReport,
@@ -73,6 +75,11 @@ async function main() {
   });
   if (!report) return;
   const { snapshot, prompt } = report;
+  const callStarted = createCallStartedWatcher(
+    input.transcript_path,
+    input.tool_name,
+    input.tool_input,
+  );
   let finished = false;
   const cleanup = () => {
     if (finished) return;
@@ -93,6 +100,13 @@ async function main() {
   let lastWrite = Date.now();
   const parent = process.ppid;
   while (!finished) {
+    // A newer prompt may take over the single report file, or a lifecycle hook
+    // may retire this report after a terminal answer. In either case another
+    // writer owns the report now, so stop without touching it.
+    if (!ownsReport(paths.dir, snapshot)) {
+      finished = true;
+      return;
+    }
     const reply = readReply(paths.dir, uid, snapshot, paths.sandboxed);
     if (reply) {
       const output = permissionDecision(
@@ -107,6 +121,13 @@ async function main() {
         process.stdout.write(`${JSON.stringify(output)}\n`);
         return;
       }
+    }
+    // A Yes in Claude's own terminal dialog resolves the prompt without an AoE
+    // reply. Claude writes call-started as soon as the permission is granted,
+    // even when the command keeps running, so retire the report right away.
+    if (callStarted.check()) {
+      cleanup();
+      return;
     }
     if (Date.now() - lastWrite >= HEARTBEAT_MS) {
       try {

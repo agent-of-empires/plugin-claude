@@ -17,9 +17,11 @@ import {
   mkdirSync,
   openSync,
   readFileSync,
+  readSync,
   renameSync,
+  statSync,
   unlinkSync,
-  writeSync,
+  writeFileSync,
 } from "node:fs";
 import path from "node:path";
 
@@ -127,22 +129,10 @@ export function parseProviderVersion(text) {
   return match?.[1];
 }
 
-function firstLine(value) {
-  return typeof value === "string" ? value.split(/\r?\n/, 1)[0].trim() : "";
-}
-
-function compactDetail(toolInput) {
-  if (!isRecord(toolInput)) return "";
-  const fields = ["command", "file_path", "path", "notebook_path", "url", "query", "pattern", "description", "prompt"];
-  for (const field of fields) {
-    if (typeof toolInput[field] === "string" && toolInput[field].trim() !== "") {
-      return toolInput[field].trim();
-    }
-  }
-  const plan = firstLine(toolInput.plan);
-  if (plan !== "") return plan;
+function toolInputJson(toolInput) {
+  if (toolInput === undefined) return "";
   try {
-    return JSON.stringify(toolInput);
+    return JSON.stringify(toolInput) ?? "";
   } catch {
     return "";
   }
@@ -150,11 +140,19 @@ function compactDetail(toolInput) {
 
 export function approvalTitle(input, alwaysScope) {
   const tool = typeof input.tool_name === "string" ? input.tool_name : "tool";
-  // Publish the whole operation. The host report has no separate detail field,
-  // and an approval must show everything it authorizes, so never clip here.
-  const detail = compactDetail(input.tool_input).replace(/\s+/g, " ").trim();
+  // Publish the whole operation as JSON. The host report has no separate detail
+  // field, and an approval must show every field it authorizes. JSON.stringify
+  // keeps newlines escaped and the existing report-size fallback leaves inputs
+  // that cannot fit to Claude's own dialog.
+  const detail = toolInputJson(input.tool_input);
   const base = detail === "" ? `Allow ${tool}?` : `Allow ${tool}: ${detail}?`;
   return alwaysScope ? `${base} Always allows: ${alwaysScope}.` : base;
+}
+
+export function approvalTitleMatches(title, toolName, toolInput) {
+  if (typeof title !== "string") return false;
+  const base = approvalTitle({ tool_name: toolName, tool_input: toolInput });
+  return title === base || title.startsWith(`${base} Always allows: `);
 }
 
 export function permissionSuggestions(input) {
@@ -207,9 +205,7 @@ export function describePermissionSuggestion(suggestion) {
   }
   if (suggestion.type === "removeRules") {
     if (!onlyKeys(suggestion, ["type", "behavior", "destination", "rules"])) return undefined;
-    if (suggestion.behavior !== undefined && !["allow", "deny", "ask"].includes(suggestion.behavior)) {
-      return undefined;
-    }
+    if (!["allow", "deny", "ask"].includes(suggestion.behavior)) return undefined;
     if (!Array.isArray(suggestion.rules) || suggestion.rules.length === 0) return undefined;
     const rules = [];
     for (const rule of suggestion.rules) {
@@ -217,7 +213,7 @@ export function describePermissionSuggestion(suggestion) {
       if (text === undefined) return undefined;
       rules.push(text);
     }
-    return `remove rules ${rules.join(", ")} in ${destination}`;
+    return `remove ${suggestion.behavior} rules ${rules.join(", ")} in ${destination}`;
   }
   if (suggestion.type === "setMode") {
     if (!onlyKeys(suggestion, ["type", "mode", "destination"])) return undefined;
@@ -291,6 +287,9 @@ export function buildSnapshot({
   return snapshot;
 }
 
+/// Checks that a reply names this exact prompt and offered choice. The host
+/// derives and checks the nonce; the provider checks the prompt fields the host
+/// wrote into the reply.
 export function validateReply(value, snapshot) {
   if (
     !isRecord(value) ||
@@ -348,7 +347,7 @@ export function writeReport(dir, snapshot, { sandboxed, uid }) {
       mode,
     );
     fchmodSync(descriptor, mode);
-    writeSync(descriptor, bytes);
+    writeFileSync(descriptor, bytes);
     fsyncSync(descriptor);
     closeSync(descriptor);
     descriptor = undefined;
@@ -391,17 +390,31 @@ export function prepareApprovalReport(input, { env, instanceId, providerVersion,
   return { snapshot, prompt, sessionId };
 }
 
-function ownsReport(dir, snapshot) {
+export function readPublishedReport(dir) {
   try {
     const value = JSON.parse(readFileSync(path.join(dir, SNAPSHOT_NAME), "utf8"));
-    return (
-      isRecord(value) &&
-      value.instance_id === snapshot.instance_id &&
-      value.provider_session_id === snapshot.provider_session_id &&
-      value.writer_pid === snapshot.writer_pid &&
-      value.revision === snapshot.revision &&
-      value.prompt?.id === snapshot.prompt?.id
-    );
+    return isRecord(value) ? value : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+export function ownsReport(dir, snapshot) {
+  const value = readPublishedReport(dir);
+  return (
+    isRecord(value) &&
+    value.instance_id === snapshot.instance_id &&
+    value.provider_session_id === snapshot.provider_session_id &&
+    value.writer_pid === snapshot.writer_pid &&
+    value.revision === snapshot.revision &&
+    value.prompt?.id === snapshot.prompt?.id
+  );
+}
+
+export function removeReport(dir) {
+  try {
+    unlinkSync(path.join(dir, SNAPSHOT_NAME));
+    return true;
   } catch {
     return false;
   }
@@ -409,12 +422,7 @@ function ownsReport(dir, snapshot) {
 
 export function removeOwnedReport(dir, snapshot) {
   if (!ownsReport(dir, snapshot)) return false;
-  try {
-    unlinkSync(path.join(dir, SNAPSHOT_NAME));
-    return true;
-  } catch {
-    return false;
-  }
+  return removeReport(dir);
 }
 
 export function removeReply(dir) {
@@ -424,6 +432,114 @@ export function removeReply(dir) {
   } catch {
     return false;
   }
+}
+
+function sameJsonValue(left, right) {
+  if (left === right) return true;
+  if (Array.isArray(left) || Array.isArray(right)) {
+    return (
+      Array.isArray(left) &&
+      Array.isArray(right) &&
+      left.length === right.length &&
+      left.every((value, index) => sameJsonValue(value, right[index]))
+    );
+  }
+  if (isRecord(left) && isRecord(right)) {
+    const leftKeys = Object.keys(left);
+    const rightKeys = Object.keys(right);
+    return (
+      leftKeys.length === rightKeys.length &&
+      leftKeys.every(
+        (key) => Object.prototype.hasOwnProperty.call(right, key) && sameJsonValue(left[key], right[key]),
+      )
+    );
+  }
+  return false;
+}
+
+/// Whether a transcript entry records Claude starting the tool call described by
+/// `toolName` and `toolInput`. Claude writes this entry when the permission is
+/// granted, before a long-running tool finishes.
+export function isCallStartedFor(entry, toolName, toolInput) {
+  return (
+    isRecord(entry) &&
+    entry.type === "call-started" &&
+    entry.name === toolName &&
+    sameJsonValue(entry.input, toolInput)
+  );
+}
+
+/// Watches the transcript appended after the hook starts for Claude starting the
+/// pending tool call. That happens as soon as a Yes in Claude's terminal dialog
+/// is accepted, unlike PostToolUse which waits for the tool to finish.
+export function createCallStartedWatcher(transcriptPath, toolName, toolInput) {
+  if (typeof transcriptPath !== "string" || transcriptPath === "") {
+    return { check: () => false };
+  }
+  let position;
+  try {
+    const stat = statSync(transcriptPath);
+    if (!stat.isFile()) return { check: () => false };
+    position = stat.size;
+  } catch {
+    return { check: () => false };
+  }
+  let pending = Buffer.alloc(0);
+  return {
+    check() {
+      let size;
+      try {
+        const stat = statSync(transcriptPath);
+        if (!stat.isFile()) return false;
+        size = stat.size;
+      } catch {
+        return false;
+      }
+      if (size < position) {
+        position = size;
+        pending = Buffer.alloc(0);
+      }
+      if (size === position) return false;
+      let descriptor;
+      let chunk = Buffer.alloc(0);
+      try {
+        descriptor = openSync(transcriptPath, constants.O_RDONLY | constants.O_NOFOLLOW);
+        const stat = fstatSync(descriptor);
+        if (!stat.isFile() || stat.size < position) return false;
+        const end = Math.min(size, stat.size);
+        const buffer = Buffer.alloc(end - position);
+        let offset = 0;
+        while (offset < buffer.length) {
+          const count = readSync(descriptor, buffer, offset, buffer.length - offset, position + offset);
+          if (count <= 0) break;
+          offset += count;
+        }
+        chunk = buffer.subarray(0, offset);
+        position += offset;
+      } catch {
+        return false;
+      } finally {
+        if (descriptor !== undefined) closeSync(descriptor);
+      }
+      const combined = pending.length > 0 ? Buffer.concat([pending, chunk]) : chunk;
+      let start = 0;
+      for (let index = 0; index < combined.length; index += 1) {
+        if (combined[index] !== 0x0a) continue;
+        const line = combined.subarray(start, index).toString("utf8");
+        start = index + 1;
+        if (line.trim() === "") continue;
+        let entry;
+        try {
+          entry = JSON.parse(line);
+        } catch {
+          continue;
+        }
+        if (isCallStartedFor(entry, toolName, toolInput)) return true;
+      }
+      pending = combined.subarray(start);
+      return false;
+    },
+  };
 }
 
 export function permissionDecision(prompt, reply, toolInput, suggestions) {
@@ -449,9 +565,4 @@ export function permissionDecision(prompt, reply, toolInput, suggestions) {
     if (updates.length > 0) decision.updatedPermissions = updates;
   }
   return { hookSpecificOutput: { hookEventName: "PermissionRequest", decision } };
-}
-
-export function replyChoice(reply, snapshot) {
-  if (!validateReply(reply, snapshot)) return undefined;
-  return { kind: "approval", choice: reply.response.choice };
 }
