@@ -14,6 +14,11 @@ export const MAX_OPEN = 128;
 
 export interface TaskLaunch {
   sessionId: string;
+  /**
+   * Whose transcript records the end. Differs from `sessionId` for a subagent. Every frame goes out on it: on a
+   * subagent's session, core reads a renewal as activity that opens a turn, or ignores the primitives.
+   */
+  rootSessionId: string;
   taskId: string;
   /** The launching tool call: its transcript notification must name it, and every emission rides on it. */
   toolCallId: string;
@@ -21,6 +26,8 @@ export interface TaskLaunch {
   /** Arms the monitor badge on the opening `started` emission (not on renewals). An end with a known status ends it too. */
   monitor?: boolean;
   watch?: { timeoutMs?: number };
+  /** When the launching subagent's current run was announced, in epoch milliseconds. */
+  runStartedAt?: number;
 }
 
 interface Open {
@@ -30,6 +37,8 @@ interface Open {
   tails: Array<{ stop(): void }>;
   /** A watch whose transcript cannot be found: nothing is read for it, so it takes no slot. */
   lost?: boolean;
+  /** Its lease is gone, and its end may never be written: the first to go when the tracker is full. */
+  released?: boolean;
 }
 
 export interface TrackerOptions {
@@ -60,7 +69,8 @@ export class Tracker {
    * Starts holding a task (and its workflow run) open and returns the `started`
    * emission for the caller to emit. Tailers start as a side effect. Opening a
    * task that is open already renews it; a new launch under the same task id
-   * takes it over. Null when the tracker holds `MAX_OPEN` already: the launch is ignored.
+   * takes it over. A full tracker drops its oldest released tasks for
+   * a new launch, or ignores the launch and returns null when they don't free enough slots.
    * Also null for a watch: it has no lease to renew, and its timeout counts from the first open.
    */
   open(launch: TaskLaunch): Emission | null {
@@ -71,14 +81,19 @@ export class Tracker {
       task = undefined;
     }
     if (!task) {
-      if (this.load() + units(launch) > MAX_OPEN) {
-        return null;
+      const excess = this.load() + units(launch) - MAX_OPEN;
+      if (excess > 0) {
+        const released = [...this.tasks].filter(([, open]) => open.released && !open.lost);
+        if (released.length < excess) {
+          return null;
+        }
+        released.slice(0, excess).forEach(([oldest]) => this.close(oldest));
       }
       task = { launch, progress: launch.workflow ? { label: launch.workflow.name } : null, timer: null, tails: [] };
       this.tasks.set(key, task);
       this.follow(key, task);
     }
-    if (launch.watch) {
+    if (task.launch.watch) {
       return null;
     }
     this.arm(key, task);
@@ -94,7 +109,7 @@ export class Tracker {
     }
     this.close(key);
     const { launch } = task;
-    const emission = (aoe: AoePrimitives): Emission => ({ sessionId, update: carrier(launch.toolCallId), aoe });
+    const emission = (aoe: AoePrimitives): Emission => ({ sessionId: launch.rootSessionId, update: carrier(launch.toolCallId), aoe });
     if (launch.workflow) {
       return [emission({ workflow_run: { id: launch.workflow.runId, state: "ended" } })];
     }
@@ -117,6 +132,41 @@ export class Tracker {
       ends.push(waitEnd);
     }
     return ends;
+  }
+
+  /** Ends a task as stopped, whichever session under this root started it. */
+  stop(rootSessionId: string, taskId: string): Emission[] {
+    const task = [...this.tasks.values()].find(({ launch }) => launch.rootSessionId === rootSessionId && launch.taskId === taskId);
+    return task ? this.end(task.launch.sessionId, taskId, { status: "stopped" }) : [];
+  }
+
+  /** Ends every open task of a session as stopped. */
+  stopSession(sessionId: string): Emission[] {
+    return this.ofSession(sessionId).flatMap(({ launch }) => this.end(sessionId, launch.taskId, { status: "stopped" }));
+  }
+
+  /** Releases the lease of every open task of a session. A Bash is then followed as a watch, so its wait still ends with it. */
+  releaseSession(sessionId: string): Emission[] {
+    return this.ofSession(sessionId).flatMap((task) => {
+      const { launch } = task;
+      if (launch.watch) {
+        return [];
+      }
+      if (launch.workflow) {
+        return this.end(sessionId, launch.taskId, {});
+      }
+      if (task.timer) {
+        clearTimeout(task.timer);
+        task.timer = null;
+      }
+      task.launch = { ...launch, watch: {} };
+      task.released = true;
+      return [{ sessionId: launch.rootSessionId, update: carrier(launch.toolCallId), aoe: { background_task: { id: launch.taskId, state: "ended" } } }];
+    });
+  }
+
+  private ofSession(sessionId: string): Open[] {
+    return [...this.tasks.values()].filter(({ launch }) => launch.sessionId === sessionId);
   }
 
   /** Calls `run` once after `ms`, unless `cancel`, another call with this key or `dispose` comes first. */
@@ -156,7 +206,7 @@ export class Tracker {
   private started(task: Open, monitor = false): Emission {
     const { launch } = task;
     return {
-      sessionId: launch.sessionId,
+      sessionId: launch.rootSessionId,
       update: carrier(launch.toolCallId),
       aoe: {
         // The workflow primitive holds its own task lease. Emitting a background
@@ -174,13 +224,15 @@ export class Tracker {
     task.tails.push(
       followTask({
         files: this.opts.files,
-        sessionId: launch.sessionId,
+        sessionId: launch.rootSessionId,
+        agentId: launch.sessionId,
         taskId: launch.taskId,
         toolCallId: launch.toolCallId,
+        runStartedAt: launch.runStartedAt,
         onEnd: (outcome: TaskEnd) => this.finish(key, task, outcome),
         // With no end seen, the status stays unknown. A watch stays open for its timeout or TaskStop.
         onGone: () => {
-          if (launch.watch) {
+          if (task.launch.watch) {
             task.lost = true;
           } else {
             this.finish(key, task, {});

@@ -118,6 +118,26 @@ export function terminalNotification(line: string, taskId: string, toolCallId: s
   return null;
 }
 
+/**
+ * Whether `line` is the result of a foreground subagent that finished after `since`, which kills its shells
+ * without a notification. An older result is from a run before the subagent was resumed.
+ */
+export function foregroundAgentFinished(line: string, agentId: string, since: number): boolean {
+  if (!line.includes(agentId) || !line.includes('"toolUseResult"')) {
+    return false;
+  }
+  try {
+    const entry: unknown = JSON.parse(line);
+    if (!isObject(entry) || entry.type !== "user" || typeof entry.timestamp !== "string" || !(Date.parse(entry.timestamp) >= since)) {
+      return false;
+    }
+    const result = entry.toolUseResult;
+    return isObject(result) && result.agentId === agentId && result.status === "completed";
+  } catch {
+    return false;
+  }
+}
+
 /** A session id is a file name, so a path-like one is refused. */
 export function validSessionId(sessionId: string): boolean {
   return sessionId !== "" && sessionId !== ".." && !/[/\\]/.test(sessionId);
@@ -132,8 +152,12 @@ export interface TaskFollow {
   files: FileSource;
   /** The ACP session id, which is the name of Claude's transcript. */
   sessionId: string;
+  /** The session that launched the task: for a subagent's, its agent id. */
+  agentId: string;
   taskId: string;
   toolCallId: string;
+  /** A foreground result of the subagent from before this belongs to an earlier run. Now when unset. */
+  runStartedAt?: number;
   onEnd(end: TaskEnd): void;
   /** Tracking was given up: the transcript cannot be found, so the end will never be seen. */
   onGone(): void;
@@ -148,6 +172,7 @@ export interface TaskFollow {
  * is retried and never ends the task.
  */
 export function followTask(opts: TaskFollow): FileTail {
+  const since = opts.runStartedAt ?? Date.now();
   const tail = new FileTail({
     files: opts.files,
     lookback: LIVE_LOOKBACK_BYTES,
@@ -161,7 +186,8 @@ export function followTask(opts: TaskFollow): FileTail {
       return path;
     },
     onLine: (line) => {
-      const end = terminalNotification(line.toString("utf8"), opts.taskId, opts.toolCallId);
+      const text = line.toString("utf8");
+      const end = terminalNotification(text, opts.taskId, opts.toolCallId) ?? (foregroundAgentFinished(text, opts.agentId, since) ? { status: "stopped" as const } : null);
       if (end) {
         opts.onEnd(end);
       }
