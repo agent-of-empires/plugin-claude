@@ -483,6 +483,126 @@ describe("claude lifecycle interpreter", () => {
     ]);
   });
 
+  describe("a subagent's session (its task ends are in the root's transcript)", () => {
+    const spawned = (child: string, parent: string) => frame({ sessionUpdate: "subagent_update", sessionId: child, state: { state: "running" } }, parent);
+    const launch = (sessionId: string, toolName = "Bash", toolResponse: Record<string, unknown> = { backgroundTaskId: "t-1" }) =>
+      frame({ sessionUpdate: "tool_call_update", toolCallId: "toolu_1", _meta: { claudeCode: { toolName, toolResponse } } }, sessionId);
+    const idle = (child: string, parent: string, stopReason?: string) =>
+      emissionsOf(interpret(frame({ sessionUpdate: "subagent_update", sessionId: child, state: { state: "idle", ...(stopReason && { stopReason }) } }, parent)));
+    const record = async (line: string) => {
+      files.append(`${STORE}/projects/-enc/${SESSION}.jsonl`, line);
+      files.fire();
+      await settle(100);
+    };
+    const agentResult = (status: string, agentId = "child") => `${JSON.stringify({ type: "user", timestamp: new Date().toISOString(), toolUseResult: { agentId, status } })}\n`;
+    const taskEnd = { background_task: { id: "t-1", state: "ended", status: "stopped" } };
+    beforeEach(() => {
+      interpret = createClaudeLifecycle(tracker);
+    });
+    const waitEnd = { background_task: { id: "toolu_1", state: "ended", status: "stopped" } };
+
+    it.each([
+      ["a child", "child", [spawned("child", SESSION)]],
+      ["a child of a child", "grandchild", [spawned("child", SESSION), spawned("grandchild", "child")]],
+    ])("ends a task of %s on the main session", async (_name, sessionId, announced) => {
+      announced.forEach((f) => expect(interpret(f)).toEqual([]));
+      expect(interpret(launch(sessionId))).toHaveLength(1);
+      await settle(100);
+      expect(emitted).toEqual([]);
+
+      await record(notification("t-1", "completed"));
+      expect(emitted.map((e) => e.sessionId)).toEqual([SESSION, SESSION]);
+      expect(emitted.map(expectValid)).toMatchObject([
+        { background_task: { id: "t-1", state: "ended", status: "completed" } },
+        { background_task: { id: "toolu_1", state: "ended", status: "completed" } },
+      ]);
+    });
+
+    it.each([
+      ["Monitor", { taskId: "t-1" }, { background_task: { id: "toolu_1", state: "ended", status: "completed" } }],
+      ["Workflow", { status: "async_launched", taskId: "t-1", runId: "run-1", transcriptDir: "" }, { workflow_run: { id: "run-1", state: "ended" } }],
+    ])("ends a child's %s on the main session", async (toolName, response, ended) => {
+      interpret(spawned("child", SESSION));
+      interpret(launch("child", toolName, response));
+      await record(notification("t-1", "completed"));
+      expect(emitted.map((e) => [e.sessionId, expectValid(e)])).toMatchObject([[SESSION, ended]]);
+    });
+
+    // Core reads a frame on a child's session as subagent activity, or ignores its primitives.
+    it("opens and renews a child's task, and arms its Monitor, on the main session", async () => {
+      interpret(spawned("child", SESSION));
+      const armed = frame({ sessionUpdate: "tool_call", toolCallId: "mon", title: "Monitor", rawInput: { description: "log" } }, "child");
+      const opened = [...emissionsOf(interpret(armed)), ...emissionsOf(interpret(launch("child")))];
+      await settle(30_000);
+      const started = { background_task: { id: "t-1", state: "started" } };
+      expect([...opened, ...emitted].map((e) => [e.sessionId, expectValid(e)])).toMatchObject([
+        [SESSION, { monitor: { description: "log" } }],
+        [SESSION, started],
+        [SESSION, started],
+      ]);
+    });
+
+    it("ends a child's shell that its own main session stops", () => {
+      interpret(spawned("child", SESSION));
+      interpret(launch("child"));
+      const stop = { sessionUpdate: "tool_call_update", toolCallId: "stop", _meta: { claudeCode: { toolName: "TaskStop", toolResponse: { task_id: "t-1", message: "Successfully stopped task: t-1" } } } };
+      expect(interpret(frame(stop, "unrelated"))).toEqual([]);
+      expect(emissionsOf(interpret(frame(stop))).map(expectValid)).toMatchObject([taskEnd, waitEnd]);
+    });
+
+    it("ends the shells killed with a cancelled child, and leaves another child's alone", () => {
+      for (const child of ["child", "other"]) {
+        interpret(spawned(child, SESSION));
+        interpret(launch(child));
+      }
+      const out = idle("child", SESSION, "cancelled");
+      expect(out.map((e) => e.sessionId)).toEqual([SESSION, SESSION]);
+      expect(out.map(expectValid)).toMatchObject([taskEnd, waitEnd]);
+    });
+
+    it("ends a child's shell when the child finished before its launch was read, also around a permission request", async () => {
+      const waiting = frame({ sessionUpdate: "subagent_update", sessionId: "child", state: { state: "requires_action" } });
+      interpret(spawned("child", SESSION));
+      await settle(1000);
+      await record(agentResult("completed"));
+      await settle(1000);
+      [waiting, spawned("child", SESSION), launch("child")].forEach((f) => interpret(f));
+      await settle(100);
+      expect(emitted.map(expectValid)).toMatchObject([taskEnd, waitEnd]);
+    });
+
+    it("ends a resumed child's shell on a new foreground result, not on one of an earlier run", async () => {
+      interpret(spawned("child", SESSION));
+      await record(agentResult("completed"));
+      idle("child", SESSION, "end_turn");
+      await settle(1000);
+      interpret(spawned("child", SESSION));
+      await settle(1000);
+      interpret(launch("child"));
+      expect(idle("child", SESSION, "end_turn")).toEqual([]);
+      await record(agentResult("async_launched") + agentResult("completed", "other"));
+      expect(emitted).toEqual([]);
+      await record(agentResult("completed"));
+      expect(emitted.map(expectValid)).toMatchObject([taskEnd, waitEnd]);
+    });
+
+    it.each([
+      ["a child that failed", "child", SESSION, "error"],
+      ["a child of a child", "grandchild", "child", "end_turn"],
+    ])("releases the task of %s, and ends the wait with the shell, which may live on", async (_name, sessionId, parent, stopReason) => {
+      interpret(spawned("child", SESSION));
+      interpret(spawned(sessionId, parent));
+      interpret(launch(sessionId));
+      await settle(100);
+      expect(idle(sessionId, parent, stopReason).map((e) => [e.sessionId, e.aoe])).toEqual([[SESSION, { background_task: { id: "t-1", state: "ended" } }]]);
+      expect(idle(sessionId, parent, stopReason)).toEqual([]);
+      await settle(120_000);
+      expect(emitted).toEqual([]);
+      await record(notification("t-1", "completed"));
+      expect(emitted.map((e) => e.aoe)).toEqual([{ background_task: { id: "toolu_1", state: "ended", status: "completed" } }]);
+    });
+  });
+
   describe("session/load replay (core: load_replay_drops_monitor_and_wakeup_arms)", () => {
     const loadRequest = JSON.stringify({ jsonrpc: "2.0", id: 7, method: "session/load", params: { sessionId: SESSION, cwd: "/w", mcpServers: [] } });
     const response = (id: number): Frame => {
@@ -496,6 +616,19 @@ describe("claude lifecycle interpreter", () => {
       metadata("old-bash", "Bash", { stdout: "", backgroundTaskId: "bg-old" }),
       metadata("old-wf", "Workflow", { status: "async_launched", taskId: "wf-old", runId: "run-old", workflowName: "w", transcriptDir: "" }),
     ];
+
+    it("treats a subagent's replayed calls like its root's", async () => {
+      const window = new LoadWindow();
+      interpret = createClaudeLifecycle(tracker, () => NOW, window);
+      window.onClientLine(loadRequest);
+      interpret(frame({ sessionUpdate: "subagent_update", sessionId: "child", state: { state: "running" } }));
+      const old = { sessionUpdate: "tool_call_update", toolCallId: "old", _meta: { claudeCode: { toolName: "Bash", toolResponse: { backgroundTaskId: "bg-old" } } } };
+      expect(interpret(frame(old, "child"))).toEqual([]);
+      expect(vi.getTimerCount()).toBe(0);
+
+      interpret(response(7));
+      expect(interpret(frame({ ...old, toolCallId: "new" }, "child"))).toHaveLength(1);
+    });
 
     it("emits nothing and opens no task inside the window, and emits normally after the response", async () => {
       const window = new LoadWindow();

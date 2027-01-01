@@ -7,6 +7,7 @@ import {
   mkdirSync,
   mkdtempSync,
   readFileSync,
+  renameSync,
   rmSync,
   utimesSync,
   writeFileSync,
@@ -119,6 +120,12 @@ function reportPath(dir: string): string {
 
 function replyPath(dir: string): string {
   return path.join(dir, REPLY_NAME);
+}
+
+function publishReply(dir: string, reply: unknown): void {
+  const staged = `${replyPath(dir)}.staged`;
+  writeFileSync(staged, JSON.stringify(reply), { mode: 0o600 });
+  renameSync(staged, replyPath(dir));
 }
 
 afterEach(() => {
@@ -752,8 +759,7 @@ describe("PermissionRequest hook process", () => {
     });
     expect(report.prompt.id).toMatch(/^perm-/);
     const reply = validReply(report, "allow");
-    writeFileSync(replyPath(dir), JSON.stringify(reply), { mode: 0o600 });
-    chmodSync(replyPath(dir), 0o600);
+    publishReply(dir, reply);
     const result = await hook.done;
     expect(result.code, result.stderr).toBe(0);
     expect(JSON.parse(result.stdout)).toEqual({
@@ -776,8 +782,7 @@ describe("PermissionRequest hook process", () => {
       JSON.stringify({ pid: process.pid, host: hostname(), started_at: Date.now() }),
       { mode: 0o600 },
     );
-    writeFileSync(replyPath(dir), JSON.stringify(validReply(report, "allow")), { mode: 0o600 });
-    chmodSync(replyPath(dir), 0o600);
+    publishReply(dir, validReply(report, "allow"));
     const result = await hook.done;
     expect(result.code, result.stderr).toBe(0);
     expect(JSON.parse(result.stdout).hookSpecificOutput.decision.behavior).toBe("allow");
@@ -790,8 +795,7 @@ describe("PermissionRequest hook process", () => {
       const hook = runHook(baseInput, env);
       await waitFor(() => existsSync(reportPath(dir)));
       const report = JSON.parse(readFileSync(reportPath(dir), "utf8")) as ReportShape;
-      writeFileSync(replyPath(dir), JSON.stringify(validReply(report, choice)), { mode: 0o600 });
-      chmodSync(replyPath(dir), 0o600);
+      publishReply(dir, validReply(report, choice));
       const result = await hook.done;
       expect(result.code, result.stderr).toBe(0);
       const output = JSON.parse(result.stdout);
@@ -843,8 +847,7 @@ describe("PermissionRequest hook process", () => {
     const current = readPublishedReport(dir) as ReportShape;
     expect(current.writer_pid).toBe(second.child.pid);
     expect(current.prompt.title).toBe('Allow Bash: {"command":"touch m2"}?');
-    writeFileSync(replyPath(dir), JSON.stringify(validReply(current, "allow")), { mode: 0o600 });
-    chmodSync(replyPath(dir), 0o600);
+    publishReply(dir, validReply(current, "allow"));
     const secondResult = await second.done;
     expect(secondResult.code, secondResult.stderr).toBe(0);
     expect(JSON.parse(secondResult.stdout).hookSpecificOutput.decision.behavior).toBe("allow");
@@ -880,8 +883,7 @@ describe("PermissionRequest hook process", () => {
       expect(existsSync(reportPath(dir)), event).toBe(true);
     }
 
-    writeFileSync(replyPath(dir), JSON.stringify(validReply(report, "allow")), { mode: 0o600 });
-    chmodSync(replyPath(dir), 0o600);
+    publishReply(dir, validReply(report, "allow"));
     const result = await hook.done;
     expect(result.code, result.stderr).toBe(0);
     expect(JSON.parse(result.stdout).hookSpecificOutput.decision.behavior).toBe("allow");

@@ -39,9 +39,9 @@ and core skips its own Claude parsing for each one. The proxy never sends a seco
 adapter `tool_call`: it forwards the frame, adding `_meta.aoe` to it in place when an
 interpreter has a primitive for it, and anchors its own frames after it.
 
-Async `Agent` launches and subagent lifecycle frames are not interpreted by the plugin: the
-proxy adds no `_meta.aoe` for them (a subagent's `tool_call` still gets `parent_tool_call`,
-below). Core tracks child sessions
+Async `Agent` launches and subagent lifecycle frames get no `_meta.aoe` (a subagent's
+`tool_call` still gets `parent_tool_call`, below). The plugin reads `subagent_update` only to
+follow and end the background tasks of that subagent. Core tracks child sessions
 through the ACP subagents RFD (`subagent_update`) and still parses the legacy
 `_meta.claudeCode` async launch itself; its transcript tailer runs only without RFD
 support. The plugin has no output-file tailer, because the v3 `background_task`
@@ -60,8 +60,8 @@ drops its own tailer.
 - `AOE_CLAUDE_INTERPRETERS=1` turns on the Claude interpreters (default off): background
   `Bash` and `Workflow` tasks, `TaskStop`, `ScheduleWakeup` and `Monitor` become
   `_meta.aoe` lifecycle primitives, and task ends and workflow progress are read from
-  Claude's transcript under `CLAUDE_CONFIG_DIR` (else `~/.claude`), or inside the
-  container for a sandbox launch. A Workflow uses only `workflow_run` on the
+  Claude's transcript (the main session's, also for a subagent's task) under
+  `CLAUDE_CONFIG_DIR` (else `~/.claude`), or inside the container for a sandbox launch. A Workflow uses only `workflow_run` on the
   wire (one task lease and one Background pane row); the tracker keeps its task id
   locally for transcript notifications and `TaskStop`. A wakeup carries a lease until its wake time, plus 30
   minutes while its prompt is still open (renewed past an hour), or until a prompt of

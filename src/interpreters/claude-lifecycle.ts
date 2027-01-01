@@ -61,7 +61,7 @@ function metadataOnly(update: Record<string, unknown>): boolean {
 /**
  * Side effect: a launch calls `tracker.open`, which starts the tailers that end
  * the task and, except for a Monitor, renews its lease. `now` is the clock, in epoch milliseconds.
- * While `loadWindow` says a session is loading, its frames are a replay of old
+ * While `loadWindow` says a session is loading, its frames and its subagents' are a replay of old
  * tool calls: they emit nothing and open no task (core drops them too). When a prompt
  * opens or ends there, the session's wakeup lease is released through `tracker.send`.
  */
@@ -72,6 +72,10 @@ export function createClaudeLifecycle(tracker: Tracker, now: () => number = Date
   const wakes = new Map<string, Map<string, number>>();
   /** The wakes each unfinished stop call is to cancel. */
   const stopping = new Map<string, string[]>();
+  /** The main session of each subagent's session. Claude keeps a transcript under the main one only. */
+  const roots = new Map<string, string>();
+  /** When each running subagent's current run was announced. */
+  const runStarts = new Map<string, number>();
 
   /** The session's lease until its latest pending wake (plus the grace), which expires on its own, or its release when none is left. */
   const cover = (sessionId: string, pending: Map<string, number>): LeaseOp => {
@@ -109,6 +113,22 @@ export function createClaudeLifecycle(tracker: Tracker, now: () => number = Date
     };
   }
 
+  /**
+   * Claude kills the shells of a foreground subagent when it ends, and of any subagent when it is cancelled,
+   * and writes no notification for them. A background subagent's shells go on. The main transcript tells
+   * which one ended (see `task-transcript.ts`), but only for a direct child that did not fail.
+   */
+  const subagentEnds = (child: string, { state, stopReason }: Record<string, unknown>, nested: boolean): Emission[] => {
+    if (state !== "idle" && state !== "unknown") {
+      return [];
+    }
+    runStarts.delete(child);
+    if (stopReason === "cancelled") {
+      return tracker.stopSession(child);
+    }
+    return nested || stopReason !== "end_turn" ? tracker.releaseSession(child) : [];
+  };
+
   return (frame: Frame): Emission[] => {
     const { value } = frame;
     loadWindow?.onAgentFrame(value);
@@ -117,10 +137,24 @@ export function createClaudeLifecycle(tracker: Tracker, now: () => number = Date
     }
     const sessionId = text(value.params.sessionId);
     const update = value.params.update;
-    if (!sessionId || !isObject(update) || loadWindow?.isLoading(sessionId)) {
+    if (!sessionId || !isObject(update)) {
       return [];
     }
     const kind = update.sessionUpdate;
+    const rootSessionId = roots.get(sessionId) ?? sessionId;
+    const child = kind === "subagent_update" ? text(update.sessionId) : null;
+    if (child) {
+      remember(roots, child, rootSessionId);
+    }
+    if (loadWindow?.isLoading(rootSessionId)) {
+      return [];
+    }
+    if (child && isObject(update.state)) {
+      if (update.state.state === "running" && !runStarts.has(child)) {
+        remember(runStarts, child, now());
+      }
+      return subagentEnds(child, update.state, rootSessionId !== sessionId);
+    }
     if (kind !== "tool_call" && kind !== "tool_call_update") {
       return [];
     }
@@ -175,7 +209,7 @@ export function createClaudeLifecycle(tracker: Tracker, now: () => number = Date
         const description = typeof raw.description === "string" ? raw.description : null;
         if (description !== null || typeof raw.command === "string") {
           remember(armed, mark, true);
-          return out({ monitor: { description } });
+          return [{ sessionId: rootSessionId, update: carrier(toolCallId), aoe: { monitor: { description } } }];
         }
       }
     }
@@ -200,6 +234,7 @@ export function createClaudeLifecycle(tracker: Tracker, now: () => number = Date
     if (!claude || !response) {
       return [];
     }
+    const call = { sessionId, rootSessionId, toolCallId, runStartedAt: runStarts.get(sessionId) };
     switch (claude.toolName) {
       case "Bash": {
         const taskId = text(response.backgroundTaskId);
@@ -207,7 +242,7 @@ export function createClaudeLifecycle(tracker: Tracker, now: () => number = Date
           return [];
         }
         // Shown with the monitor badge, as both are off-turn work that reports back later.
-        const started = tracker.open({ sessionId, taskId, toolCallId, monitor: true });
+        const started = tracker.open({ ...call, taskId, monitor: true });
         return started ? [started] : [];
       }
       case "Workflow": {
@@ -218,7 +253,7 @@ export function createClaudeLifecycle(tracker: Tracker, now: () => number = Date
         }
         const name = text(response.workflowName) ?? "Workflow";
         const transcriptDir = typeof response.transcriptDir === "string" ? response.transcriptDir : "";
-        const started = tracker.open({ sessionId, taskId, toolCallId, workflow: { runId, name, transcriptDir } });
+        const started = tracker.open({ ...call, taskId, workflow: { runId, name, transcriptDir } });
         return started ? [started] : [];
       }
       case "Monitor": {
@@ -226,7 +261,7 @@ export function createClaudeLifecycle(tracker: Tracker, now: () => number = Date
         if (taskId) {
           const { timeoutMs } = response;
           const timed = typeof timeoutMs === "number" && Number.isInteger(timeoutMs) && timeoutMs > 0 && timeoutMs <= MAX_TIMER_MS;
-          tracker.open({ sessionId, taskId, toolCallId, watch: timed ? { timeoutMs } : {} });
+          tracker.open({ ...call, taskId, watch: timed ? { timeoutMs } : {} });
         }
         return [];
       }
@@ -237,7 +272,7 @@ export function createClaudeLifecycle(tracker: Tracker, now: () => number = Date
           return [];
         }
         // Only a task this tracker holds open can end: an end needs its start.
-        return tracker.end(sessionId, taskId, { status: "stopped" });
+        return tracker.stop(rootSessionId, taskId);
       }
       default:
         return [];

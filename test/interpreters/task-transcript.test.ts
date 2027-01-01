@@ -122,7 +122,7 @@ describe("followTask", () => {
   let files: FakeFiles;
   let ended: TaskEnd[];
   let gone: number;
-  const follow = (sessionId = SESSION) => followTask({ files, sessionId, taskId: "t-1", toolCallId: "toolu_1", onEnd: (e) => ended.push(e), onGone: () => (gone += 1) });
+  const follow = (sessionId = SESSION) => followTask({ files, sessionId, agentId: sessionId, taskId: "t-1", toolCallId: "toolu_1", onEnd: (e) => ended.push(e), onGone: () => (gone += 1) });
 
   beforeEach(() => {
     vi.useFakeTimers();
