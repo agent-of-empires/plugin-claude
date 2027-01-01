@@ -148,9 +148,8 @@ hooks, trust data and companion extension.
 default folder. It changes nothing while core ships its bundled `claude` fallback: core
 routes by the fallback's store, and refuses the plugin's whole `claude` declaration if the
 two differ. The manifest test compares them at the pinned core release. It also declares the
-transcript layout, `projects/{cwd}/{id}.jsonl`. No manifest field exists yet for the
-fullscreen probe or the startup banner patterns (agent-of-empires#8464), so core's Claude
-profile still supplies both.
+transcript layout, `projects/{cwd}/{id}.jsonl`. Core's Claude profile still supplies the
+fullscreen probe (agent-of-empires#8464).
 
 ## Pane approvals
 
