@@ -403,14 +403,9 @@ mod tests {
             "extension",
         ];
         // Declared by the fallback only: the plugin does not declare them yet
-        // (managed argv, sandbox mounts, store; tracked in #3, #4 and #12).
+        // (managed argv, sandbox mounts; tracked in #3 and #4).
         // Drop an entry when it lands. `reply_fallback` is here because native replies refuse it.
-        const FALLBACK_ONLY: &[&str] = &[
-            "launch.managed_argv",
-            "sandbox_mounts",
-            "store",
-            "reply_fallback",
-        ];
+        const FALLBACK_ONLY: &[&str] = &["launch.managed_argv", "sandbox_mounts", "reply_fallback"];
         let entry = |text: &str| -> toml::Table {
             let manifest: PluginManifest = toml::from_str(text).expect("manifest must parse");
             assert_declarations(&manifest, &["claude"]);
